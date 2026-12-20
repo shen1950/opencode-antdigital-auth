@@ -9,7 +9,26 @@ to a file.
 | `chat-probe.mjs` | Asks each chat-candidate model three tiny requests (a chat, a tool call, one solid-red image to name the color) and writes one JSON line per model | The platform adds models, or a capability needs re-checking |
 | `gen-models.mjs` | Turns probe results into `models.mjs`, the built-in model table | After every `chat-probe.mjs` |
 | `set-icon.mjs` | Writes a PNG into `package.json` as `magpie.icon` (a data URI), which Magpie reads | To change the provider icon |
-| `smoke.mjs` | Runs the plugin's hooks without Magpie; with `KEY` set, adds the live checks (a refused key, the live list, one chat) | After any change under the package root |
+| `smoke.mjs` | Runs the plugin's hooks without Magpie; with `KEY` set, adds the live checks (a refused key, the live list, one chat). Never starts a real browser: the sign-in window is run against `fake-browser.mjs` | After any change under the package root |
+| `fake-browser.mjs` | A stand-in for the browser, for `smoke.mjs`: answers the DevTools protocol (`/json/version`, `Storage.getCookies`, `Target.createTarget`, `Browser.close`) from a local port, and "signs in" by itself. No window, no profile, no network. Not run on its own | — |
+| `security-log.ps1` | Windows, read-only, as administrator: what the Security log says of failed sign-ins and lockouts (4625, 4740) since a time, beside the plugin's list of browser starts; writes one JSON file | Around the first start of the sign-in window, on a computer whose accounts lock after failed sign-ins |
+
+## The sign-in window, without a browser
+
+`smoke.mjs` cannot reach a real browser, by construction: it sets
+`ANTDIGITAL_BROWSER` to the runtime's own executable, so if any path were to
+look for a browser it would find that, which exits at once on a browser's
+arguments. The window's real code path — the gate, the start, the notes, the
+DevTools client, the polling for the console's cookies, the shut — runs against
+`fake-browser.mjs`, started the way the browser would be, out of a throw-away
+folder under the cache folder that the run deletes.
+
+What that leaves unverified is the browser's own side: that Edge and Chrome
+open their DevTools port on these arguments, that they take the connection
+this runtime makes (it sends no `Origin` header; a real browser refuses one
+it doesn't trust), and that the first start on a fresh profile makes no
+empty-password try (`security-log.ps1`). On Node 20, which has no global
+`WebSocket`, the stand-in part is skipped.
 
 ## Re-probe and refresh the model table
 

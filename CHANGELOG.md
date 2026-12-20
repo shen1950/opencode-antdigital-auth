@@ -4,6 +4,45 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the versioning
 [SemVer](https://semver.org/).
 
+## [0.2.1] - 2026-12-21
+
+### Added
+
+- A third sign-in, "Token Plan for Agent: sign in within a browser window". A
+  window of the plugin's own opens on the console: sign in there, and the
+  plugin reads the console's cookies off it, takes the plan key, and shuts the
+  window. No password is read or kept (`browser-login.mjs`).
+- The pay-as-you-go balance, when the account has one, on the usage card.
+- A sign-in state the console refuses inside an HTTP 200 envelope
+  (`errorCode` 10002, `Forbidden`) is reported as an expired sign-in, as
+  HTTP 403 is.
+- `scripts/security-log.ps1`: what the Windows Security log says of failed
+  sign-ins and lockouts, for the minutes around a first start of the window.
+
+### Fixed
+
+- The Token Plan sign-in kept its state where Magpie keeps nothing. Magpie
+  keeps only the `key` and the `metadata` of a sign-in result, so the cookie
+  given at the top level in 0.2.0 was dropped, and the plan could not be read
+  back. It is kept in `metadata` now; **sign in again with the Token Plan
+  method** to see the plan on the usage card.
+- The whole `Cookie` header goes to the console, not the `authorization` pair
+  alone. What is pasted may be the value, the `authorization=<value>` pair, or
+  the whole header.
+
+### Notes
+
+- The window runs on one browser profile of the plugin's own, one window at a
+  time, and every start is written to `browser-launches.jsonl`. That is for
+  Windows, where a browser started on a profile it has never started on makes
+  one try at signing in to the computer with an empty password, which counts
+  as a failed sign-in there: see the README, "The sign-in window on Windows".
+- The window has been tested against a stand-in for the browser
+  (`scripts/fake-browser.mjs`), under Node and under Magpie's Bun. It has not
+  yet been tried against a real browser on a real account.
+
+[0.2.1]: https://github.com/shen1950/opencode-antdigital-auth/releases/tag/v0.2.1
+
 ## [0.2.0] - 2026-12-20
 
 ### Added
