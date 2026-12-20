@@ -110,7 +110,8 @@ npm pack                                  # the tarball Magpie / npm install
 ## License
 
 MIT. `opencode2.mjs` is copied unchanged from
-[magpie-community/plugins](https://github.com/magpie-community/plugins) (MIT).
+[magpie-community/plugins](https://github.com/magpie-community/plugins) (MIT);
+see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ---
 

@@ -9,13 +9,14 @@
     ".": "./opencode2.mjs"
   },
   "files": [
+    "LICENSE",
+    "README.md",
+    "THIRD-PARTY-NOTICES.md",
     "index.mjs",
+    "magpie.mjs",
     "models.mjs",
     "opencode.mjs",
-    "opencode2.mjs",
-    "magpie.mjs",
-    "README.md",
-    "LICENSE"
+    "opencode2.mjs"
   ],
   "keywords": [
     "opencode",
