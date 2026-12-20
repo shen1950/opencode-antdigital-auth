@@ -251,6 +251,16 @@ export function cookieHeaderFrom(cookies) {
   return [...picked.values()].sort((a, b) => a.name.localeCompare(b.name)).map((c) => `${c.name}=${c.value}`).join("; ")
 }
 
+// authExpiryFrom is when the console's session cookie runs out, as the
+// browser holds it (an ISO time), or "" for a cookie with no expiry of its
+// own (a session cookie, gone when the browser closes).
+export function authExpiryFrom(cookies) {
+  const auth = (Array.isArray(cookies) ? cookies : []).find((c) => String(c?.name ?? "").toLowerCase() === "authorization")
+  if (!auth || typeof auth.expires !== "number" || !(auth.expires > 0)) return ""
+  const at = new Date(auth.expires * 1000)
+  return Number.isNaN(at.getTime()) ? "" : at.toISOString()
+}
+
 // ---- the DevTools port -----------------------------------------------------
 
 export async function debuggerVersion(port) {
@@ -543,7 +553,7 @@ export async function signInWithBrowser({
         last = header
         tried = now
         const verdict = await validate(header, { signal }).catch(() => null)
-        if (verdict?.ok) return { cookie: header, ...(verdict.who ? { who: verdict.who } : {}) }
+        if (verdict?.ok) return { cookie: header, ...(verdict.who ? { who: verdict.who } : {}), expiresAt: authExpiryFrom(out?.cookies) }
         again = verdict?.again === true && ++fails < RETRY_MOST
       }
       await sleep(pollMs)

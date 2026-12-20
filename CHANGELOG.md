@@ -4,6 +4,32 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the versioning
 [SemVer](https://semver.org/).
 
+## [0.2.2] - 2026-12-21
+
+### Added
+
+- The plugin follows a session cookie the console replaces in a response, and
+  keeps the newest one per account in `console-sessions.json` in its own folder
+  (written for this user only where the system takes that). A console that
+  hands out a new cookie on a request would otherwise leave the next one
+  holding a cookie it has just retired.
+- The browser sign-in records when the console's session cookie runs out
+  (`authUntil` in the account's metadata, from the cookie's own expiry), and
+  the expired sign-in message says it.
+- `scripts/probe-usage-api.mjs`: asks the platform which endpoints answer an
+  `sk-` key alone (no console cookie). Run it with `KEY=sk-…`; it prints status
+  codes and answers, never the key.
+
+### Notes
+
+- The console has no refresh token and no "remember me": its front-end bundle
+  (`umi.*.js`) holds no such call. Its session ends when the platform says so;
+  the plugin cannot extend that, only keep and use whatever the console hands
+  out. The cookie the browser window writes is the console's own, so a window
+  whose profile still holds a session signs in again without typing.
+
+[0.2.2]: https://github.com/shen1950/opencode-antdigital-auth/releases/tag/v0.2.2
+
 ## [0.2.1] - 2026-12-21
 
 ### Added

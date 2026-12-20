@@ -126,8 +126,9 @@ const consoleMock = (routes, log = []) => async (url, init = {}) => {
   log.push([path, init?.headers?.Cookie])
   const hit = routes.find(([re]) => re.test(path))
   if (!hit) return { ok: false, status: 404, text: async () => "{}" }
-  const [, status, data, message] = hit
-  return { ok: status === 200, status, text: async () => JSON.stringify({ success: status === 200, data, ...(message ? { errorMessage: message } : {}) }) }
+  const [, status, data, message, setCookies] = hit
+  const headers = setCookies ? { getSetCookie: () => setCookies } : {}
+  return { ok: status === 200, status, headers, text: async () => JSON.stringify({ success: status === 200, data, ...(message ? { errorMessage: message } : {}) }) }
 }
 const USER = { userId: "u-100", tenantId: "t-7", nickName: "张三" }
 const KEYS = {
@@ -172,6 +173,28 @@ const paid = usage.windows?.[1]
 check(paid?.name === "按量余额" && paid.balance === 12.5 && paid.balanceText === "¥12.50" && paid.unit === "CNY" && paid.aside === true, "用量：按量余额跟在资源包后面，标作旁项")
 globalThis.fetch = consoleMock([[/\/credit\/plan\/packages$/, 200, PACKS], [/\/balance$/, 404, null]])
 check((await hooks.auth.usage(async () => asStored)).windows?.length === 1, "用量：余额接口不给 → 没有余额窗口，资源包照读")
+
+// 控制台在应答里换发会话 Cookie：接住它，下一次请求就用新的，并存到插件自己的目录
+const jar = { cookie: "a=1; authorization=old; b=2" }
+_internal.absorbSetCookies({ getSetCookie: () => ["authorization=new; Path=/", "b=; Max-Age=0"] }, jar)
+check(jar.cookie === "a=1; authorization=new", "换发：响应里的新 Cookie 盖上去，被清掉的去掉")
+const rotated = []
+globalThis.fetch = consoleMock([
+  [/\/credit\/plan\/packages$/, 200, PACKS, undefined, ["authorization=ROTATED; Path=/; HttpOnly"]],
+  [/\/balance$/, 200, { balance: 0, currencyValue: "CNY" }],
+], rotated)
+await hooks.auth.usage(async () => asStored)
+check(rotated.length === 2 && rotated[0][1].includes("authorization=SESS") && rotated[1][1].includes("authorization=ROTATED"), `换发：同一次读取里，后一个请求就用新 Cookie（${rotated[1]?.[1]}）`)
+const sessionsFile = join(process.env.ANTDIGITAL_PLUGIN_DIR, "console-sessions.json")
+const savedSession = JSON.parse(readFileSync(sessionsFile, "utf8"))["t-7|u-100"]
+check(savedSession?.cookie.includes("authorization=ROTATED"), "换发：最新的 Cookie 记在插件自己的目录，下次启动也从它开始")
+const againAsked = []
+globalThis.fetch = consoleMock([[/\/credit\/plan\/packages$/, 200, PACKS], [/\/balance$/, 200, { balance: 0 }]], againAsked)
+await hooks.auth.usage(async () => asStored)
+check(againAsked[0][1].includes("authorization=ROTATED"), "换发：下一轮读取从最新的 Cookie 开始，不用登录态里那份旧的")
+globalThis.fetch = consoleMock(SIGNED_IN)
+const freshSignIn = await pasted.authorize({ cookie: "authorization=FRESH" })
+check(freshSignIn?.type === "success" && !("t-7|u-100" in JSON.parse(readFileSync(sessionsFile, "utf8"))), "换发：重新登录一次，旧的最新记录让位给这次登录")
 check((await hooks.auth.usage(async () => ({ type: "api", key: "sk-plain" }))).notRead === true, "用量：普通 Key 账号没什么可读")
 // 控制台拒收一个登录态有两种说法：HTTP 403，或 HTTP 200 加信封里的 10002 / Forbidden
 globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ success: false, data: null, errorCode: 10002, errorMsg: "Forbidden" }) })
@@ -225,6 +248,7 @@ if (typeof WebSocket !== "function") {
   const viaWindow = await descriptor.callback(undefined, { signal: new AbortController().signal })
   check(viaWindow?.type === "success" && viaWindow.key === "sk-plan-default" && viaWindow.metadata?.userId === "u-100" && viaWindow.metadata?.tenantId === "t-7", "浏览器登录：窗口里的 Cookie 被控制台认下 → 取到套餐 Key")
   check(/^authorization=SESS-\d+; locale=zh-CN$/.test(viaWindow.metadata?.cookie ?? ""), `浏览器登录：存下的登录态是窗口里本站的整组 Cookie（${viaWindow.metadata?.cookie}）`)
+  check(typeof viaWindow.metadata?.authUntil === "string" && viaWindow.metadata.authUntil.endsWith("Z"), `浏览器登录：窗口里会话 Cookie 的到期时间记进 metadata（${viaWindow.metadata?.authUntil}）`)
   check(windowAsked.length === 2 && windowAsked.every(([, c]) => /^authorization=SESS-\d+; locale=zh-CN$/.test(c)), "浏览器登录：登录前的那几个 Cookie 不拿去问控制台，登录后才问")
   globalThis.fetch = realFetch
   const logA = lines(B.pathsOf(workA).launches)

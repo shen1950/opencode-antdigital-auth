@@ -37,7 +37,7 @@ if (process.env.FAKE_BROWSER_NO_PORT === "1") {
   let asks = 0
   const cookies = () => {
     const held = [{ name: "locale", value: "zh-CN", domain: ".antdigital.com", path: "/" }]
-    return ++asks > loginAfter ? [...held, { name: "authorization", value: `SESS-${process.pid}`, domain: ".antdigital.com", path: "/", httpOnly: true, secure: true }] : held
+    return ++asks > loginAfter ? [...held, { name: "authorization", value: `SESS-${process.pid}`, domain: ".antdigital.com", path: "/", httpOnly: true, secure: true, expires: Math.floor(Date.now() / 1000) + 3600 }] : held
   }
   const server = createServer((req, res) => {
     if (req.url !== "/json/version") {

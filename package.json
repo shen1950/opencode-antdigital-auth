@@ -1,6 +1,6 @@
 {
   "name": "opencode-antdigital-auth",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "OpenCode and Magpie provider plugin for Ant Group Digital Tech MaaS (maas-api.antdigital.com): its chat models behind an sk- API key or the Token Plan for Agent, signed in with a pasted cookie or in a browser window, with a model list that walks the platform's limit-1-100 pages",
   "type": "module",
   "main": "./opencode.mjs",

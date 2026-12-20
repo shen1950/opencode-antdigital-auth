@@ -24,6 +24,7 @@
 // or read off a window of the plugin's own the user signs in to
 // (browser-login.mjs).
 
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { DEFAULT_LOGIN_TIMEOUT_MS as BROWSER_LOGIN_TIMEOUT_MS, findBrowser, maySignIn, signInWithBrowser } from "./browser-login.mjs"
@@ -250,20 +251,74 @@ const refused = (body) =>
   (Number(body.errorCode) === 10002 || /^forbidden$/i.test(String(body.errorMsg ?? "").trim()) || /verifyUserSession failed/i.test(String(body.errorDetail ?? "")))
 const saidOf = (body) => String(body.errorMessage || body.message || body.errorMsg || body.errorDetail || "请求失败")
 
+// cookieJarOf is a Cookie header as a map, so a response's cookies can be
+// put over it and the header written back.
+function cookieJarOf(header) {
+  const jar = new Map()
+  for (const part of String(header ?? "").split(/;\s*/)) {
+    if (!part) continue
+    const i = part.indexOf("=")
+    if (i > 0) jar.set(part.slice(0, i).trim(), part.slice(i + 1).trim())
+  }
+  return jar
+}
+const headerOfJar = (jar) => [...jar].map(([k, v]) => `${k}=${v}`).join("; ")
+
+// absorbSetCookies puts what a response sets over the session's cookies, in
+// place, and says whether anything changed. A server that replaces its
+// session cookie on a request would otherwise leave the next one holding a
+// cookie it has just retired.
+function absorbSetCookies(headers, session) {
+  const list = typeof headers?.getSetCookie === "function" ? headers.getSetCookie() : []
+  if (!list.length || !session || typeof session !== "object") return false
+  const jar = cookieJarOf(session.cookie)
+  let changed = false
+  for (const raw of list) {
+    const pair = String(raw).split(";")[0]
+    const i = pair.indexOf("=")
+    if (i <= 0) continue
+    const name = pair.slice(0, i).trim()
+    const value = pair.slice(i + 1).trim()
+    if (!name) continue
+    if (value === "") {
+      changed = jar.delete(name) || changed
+    } else if (jar.get(name) !== value) {
+      jar.set(name, value)
+      changed = true
+    }
+  }
+  if (changed) session.cookie = headerOfJar(jar)
+  return changed
+}
+
 // consoleGet asks the console's API, which knows the account only by its
-// session cookies. Its answers are { success, data, errorMessage }.
+// session cookies. Its answers are { success, data, errorMessage }. cookie
+// is the header, or a session ({ cookie }) the response's cookies are put
+// into; session.onRotate is told when they changed.
 async function consoleGet(path, cookie, signal) {
+  const session = cookie && typeof cookie === "object" ? cookie : { cookie }
   const timeout = AbortSignal.timeout(ATTEMPT_MS)
   let res
   try {
     res = await fetch(CONSOLE + path, {
-      headers: { Accept: "application/json", Cookie: cookie },
+      headers: { Accept: "application/json", Cookie: session.cookie },
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       redirect: "error",
     })
   } catch (e) {
     if (signal?.aborted) throw e
     throw new Error(`没连上控制台（${e?.message ?? e}）`)
+  }
+  // a new session cookie is kept even when the answer is a refusal: the
+  // request was still made under the session it belongs to
+  let changed = false
+  try {
+    changed = absorbSetCookies(res.headers, session)
+  } catch {}
+  if (changed && typeof session.onRotate === "function") {
+    try {
+      session.onRotate(session.cookie)
+    } catch {}
   }
   const text = await res.text()
   let body
@@ -324,7 +379,7 @@ function planKeyOf(data) {
 // planAccountFrom is the sign-in kept for an account: the plan's key, and in
 // its metadata — the one other place magpie keeps of what a sign-in gives —
 // the cookie and who it is, for reading the plan.
-async function planAccountFrom(cookie, who, signal) {
+async function planAccountFrom(cookie, who, signal, extra = {}) {
   const tenant = who.tenantId || who.userId
   const query = "?tokenType=BY_CREDIT&pageNum=1&pageSize=50"
   const own = planKeyOf(await consoleGet(`/api/v1/user-tokens/${encodeURIComponent(who.userId)}${query}`, cookie, signal))
@@ -332,7 +387,7 @@ async function planAccountFrom(cookie, who, signal) {
   return {
     type: "success",
     key: own.tokenValue.trim(),
-    metadata: { cookie, userId: who.userId, tenantId: who.tenantId, ...(who.user ? { user: who.user } : {}) },
+    metadata: { cookie, userId: who.userId, tenantId: who.tenantId, ...(who.user ? { user: who.user } : {}), ...extra },
   }
 }
 
@@ -343,17 +398,76 @@ function planOf(a) {
   const m = a.metadata && typeof a.metadata === "object" ? a.metadata : {}
   const cookie = typeof m.cookie === "string" && m.cookie ? m.cookie : ""
   if (!cookie) return null
-  return { key: typeof a.key === "string" ? a.key : "", cookie, userId: m.userId, tenantId: m.tenantId, user: m.user }
+  return {
+    key: typeof a.key === "string" ? a.key : "",
+    cookie,
+    userId: m.userId,
+    tenantId: m.tenantId,
+    user: m.user,
+    authUntil: typeof m.authUntil === "string" ? m.authUntil : "",
+  }
+}
+
+// sessionFile is where the plugin keeps each account's latest console
+// cookies. The console may replace them on a request, and the next run
+// should start from what it last gave, not from what the sign-in gave.
+const SESSION_FILE = "console-sessions.json"
+const accountId = (p) => `${p.tenantId ?? ""}|${p.userId ?? ""}`
+function readSessions(workDir) {
+  try {
+    const all = JSON.parse(readFileSync(join(workDir, SESSION_FILE), "utf8"))
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {}
+  } catch {
+    return {}
+  }
+}
+// newestCookie is the account's latest cookie: the one this plugin last saw
+// the console hand out, else the one the sign-in kept.
+function newestCookie(p, workDir) {
+  const kept = readSessions(workDir)[accountId(p)]
+  return typeof kept?.cookie === "string" && kept.cookie ? kept.cookie : p.cookie
+}
+// rememberCookie keeps the cookie a response brought, where the next run
+// finds it. It holds a session secret, so it is written for this user only
+// where the system takes that.
+function rememberCookie(p, workDir, cookie) {
+  if (!cookie || cookie === p.cookie) return
+  try {
+    mkdirSync(workDir, { recursive: true })
+    const all = readSessions(workDir)
+    all[accountId(p)] = { cookie, at: new Date().toISOString(), authUntil: p.authUntil || "" }
+    const file = join(workDir, SESSION_FILE)
+    writeFileSync(file, JSON.stringify(all, null, 1) + "\n")
+    try {
+      chmodSync(file, 0o600)
+    } catch {}
+  } catch {}
 }
 
 // planSignIn signs in with the console's own session as the user pastes it.
-async function planSignIn(inputs, { signal } = {}) {
+// forgetSession is a fresh sign-in taking over from what was kept: the
+// newest cookies are the ones the sign-in just brought.
+function forgetSession(workDir, found) {
+  if (!workDir || !found?.userId && !found?.tenantId) return
+  const id = `${found.tenantId ?? ""}|${found.userId ?? ""}`
+  try {
+    const all = readSessions(workDir)
+    if (!(id in all)) return
+    delete all[id]
+    writeFileSync(join(workDir, SESSION_FILE), JSON.stringify(all, null, 1) + "\n")
+  } catch {}
+}
+
+async function planSignIn(inputs, { signal } = {}, workDir) {
   const cookie = cookieHeaderOf(inputs?.cookie)
   if (!cookie) {
     return { type: "failed", error: `没找到 ${COOKIE} 这个 Cookie：在浏览器登录 maas.antdigital.com 后，从开发者工具的 Cookies 里复制它的值` }
   }
   try {
-    return await planAccountFrom(cookie, await signedInAs(cookie, signal), signal)
+    const who = await signedInAs(cookie, signal)
+    const kept = await planAccountFrom(cookie, who, signal)
+    if (kept.type === "success") forgetSession(workDir, who)
+    return kept
   } catch (e) {
     if (signal?.aborted) throw e
     if (e instanceof Refused) return { type: "failed", error: "控制台不认这个登录态：它可能已过期，请在浏览器重新登录后再复制" }
@@ -402,7 +516,9 @@ async function browserSignIn({ workDir, signal, open } = {}) {
             }
           },
         })
-        return await planAccountFrom(got.cookie, got.who, stop)
+        const kept = await planAccountFrom(got.cookie, got.who, stop, got.expiresAt ? { authUntil: got.expiresAt } : {})
+        if (kept.type === "success") forgetSession(workDir, got.who)
+        return kept
       } catch (e) {
         if (stop?.aborted) throw e
         return { type: "failed", error: e?.message ?? String(e) }
@@ -519,17 +635,26 @@ export async function AntDigitalAuthPlugin() {
         if (!p) return a?.type === "api" && a.key ? { notRead: true } : {}
         if (!(p.tenantId || p.userId)) return { error: "这个登录态没记下账号：请用「Token 套餐」方式重新登录" }
         const base = `/api/v1/tenants/${encodeURIComponent(p.tenantId || p.userId)}`
+        // the latest cookies: what the console last gave, else what the sign-in kept
+        const session = { cookie: newestCookie(p, workDir) }
+        session.onRotate = (cookie) => rememberCookie(p, workDir, cookie)
         const optional = (e) => {
           if (e instanceof Refused || options.signal?.aborted) throw e
           return null
         }
         try {
-          const packs = await consoleGet(`${base}/credit/plan/packages`, p.cookie, options.signal)
-          const balance = await consoleGet(`${base}/balance`, p.cookie, options.signal).catch(optional)
+          const packs = await consoleGet(`${base}/credit/plan/packages`, session, options.signal)
+          const balance = await consoleGet(`${base}/balance`, session, options.signal).catch(optional)
           return planUsage(p, packs, balance)
         } catch (e) {
           if (options.signal?.aborted) throw e
-          if (e instanceof Refused) return { signIn: "expired", error: `${NAME} 的登录态已失效：在浏览器重新登录控制台，再用「Token 套餐」方式登录一次` }
+          if (e instanceof Refused) {
+            const ended = p.authUntil ? `（记录的有效期到 ${p.authUntil.replace("T", " ").slice(0, 16)}）` : ""
+            return {
+              signIn: "expired",
+              error: `${NAME} 的登录态已失效${ended}：控制台的会话有期限，到期只能重新登录。「Token 套餐：打开浏览器窗口登录」不用重新输入密码——窗口里的配置还留着的话，它会自己带着已登录的会话回来。`,
+            }
+          }
           return { error: `${NAME} 的套餐额度没读到（${e?.message ?? e}）` }
         }
       },
@@ -573,7 +698,7 @@ export async function AntDigitalAuthPlugin() {
               placeholder: `${COOKIE}=…`,
             },
           ],
-          authorize: planSignIn,
+          authorize: (inputs, ctx) => planSignIn(inputs, ctx, workDir),
         },
         {
           type: "oauth",
@@ -591,4 +716,4 @@ export async function AntDigitalAuthPlugin() {
   }
 }
 // for tests
-export const _internal = { PROVIDER, NAME, BASE, NPM, CONSOLE, COOKIE, PLAN_PAGE, NON_CHAT, FELL_BACK, FELL_BACK_WHY, ListError, Refused, chatCapable, liveModels, modelOf, workDirOf, cookieHeaderOf, hasAuthorization, refused, consoleGet, findIn, signedInAs, planKeyOf, planAccountFrom, planOf, planSignIn, browserSignIn, balanceWindow, planUsage, when }
+export const _internal = { PROVIDER, NAME, BASE, NPM, CONSOLE, COOKIE, PLAN_PAGE, NON_CHAT, FELL_BACK, FELL_BACK_WHY, ListError, Refused, chatCapable, liveModels, modelOf, workDirOf, cookieHeaderOf, hasAuthorization, refused, cookieJarOf, absorbSetCookies, consoleGet, findIn, signedInAs, planKeyOf, planAccountFrom, planOf, newestCookie, rememberCookie, forgetSession, SESSION_FILE, planSignIn, browserSignIn, balanceWindow, planUsage, when }

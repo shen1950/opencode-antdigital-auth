@@ -154,6 +154,23 @@ plugin's own: `$XDG_CACHE_HOME/opencode-antdigital-auth` (on Windows usually
 | `browser-launches.jsonl` | every start, ready, reuse and stop of the window |
 | `browser.json` | the window that is open now; gone once it is shut |
 | `browser-login.stop` | not written by the plugin: create it to switch the window off |
+| `console-sessions.json` | each account's newest console cookies, when the console has replaced the ones the sign-in kept. It is a session secret too; written for this user only |
+
+### About the console's session
+
+The console (`maas.antdigital.com`) has one sign-in: a session cookie named
+`authorization` on `.antdigital.com`. Its front-end bundle holds no refresh
+token and no "remember me" call, so the session lasts exactly as long as the
+platform lets it — the plugin cannot extend it. What the plugin can do, it
+does: it keeps the whole cookie the console gives, follows a cookie the console
+replaces on a response, and keeps the newest one for the next read. When the
+console ends the session, sign in again; the browser window's profile is kept,
+so if the console still considers that profile signed in, the window comes back
+signed in without typing.
+
+`scripts/probe-usage-api.mjs` asks whether the platform can report the plan to
+an `sk-` key alone. If it can, that key is the long-lived way to read the plan;
+so far `/v1/models` does, and the rest answer 401 to an unknown key.
 
 > **Status of these ways.** The signed-in reads follow the console's own
 > front-end code and are tested against mocks. Against the live console only
