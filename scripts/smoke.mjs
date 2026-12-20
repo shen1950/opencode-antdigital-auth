@@ -85,6 +85,68 @@ const face = await import("../opencode2.mjs")
 check(face.default?.id === pkg.name && typeof face.default.setup === "function", "OpenCode 2.x 入口：{id, setup}")
 check(face.pluginsOf(await import("../opencode.mjs")).length === 1, "OpenCode 2.x 入口：认出 1 个 1.x 插件")
 
+// ---- Token 套餐：登录态登录与用量（模拟控制台） --------------------------------
+const plan = hooks.auth.methods.find((m) => typeof m.authorize === "function")
+check(plan?.type === "api" && plan.prompts?.[0]?.type === "password" && plan.prompts[0]?.key === "cookie", "登录方法：Token 套餐是带密码提问的 api 型")
+const cookieOf = _internal.cookieOf
+check(cookieOf("abc") === "abc" && cookieOf("authorization=abc") === "abc" && cookieOf("Cookie: a=1; Authorization=abc; b=2") === "abc", "Cookie 解析：原值、authorization=…、整条 Cookie 头")
+check(cookieOf("") === "" && cookieOf("a=1; b=2") === "" && cookieOf(undefined) === "", "Cookie 解析：空的、没有 authorization 的，给空")
+
+// 模拟控制台：按路径给应答（信封 { success, data, errorMessage }），并记下每次带的 Cookie
+const consoleMock = (routes, log = []) => async (url, init) => {
+  const u = new URL(url)
+  const path = u.pathname + u.search
+  log.push([path, init?.headers?.Cookie])
+  const hit = routes.find(([re]) => re.test(path))
+  if (!hit) return { ok: false, status: 404, text: async () => "{}" }
+  const [, status, data, message] = hit
+  return { ok: status === 200, status, text: async () => JSON.stringify({ success: status === 200, data, ...(message ? { errorMessage: message } : {}) }) }
+}
+const USER = { userId: "u-100", tenantId: "t-7" }
+const KEYS = {
+  list: [
+    { tokenId: "k1", tokenName: "default", tokenValue: "sk-plan-default", status: 1, userEnable: "ENABLED", systemEnable: "ENABLED", isDefault: "Y" },
+    { tokenId: "k2", tokenName: "spare", tokenValue: "sk-plan-spare", status: 1, userEnable: "ENABLED", systemEnable: "DISABLED" },
+    { tokenId: "k3", tokenName: "off", tokenValue: "sk-plan-off", status: 2, userEnable: "ENABLED", systemEnable: "ENABLED" },
+  ],
+  total: 3,
+}
+const PACKS = {
+  packages: [
+    { instanceUniqueId: "p1", status: "ACTIVE", packageName: "free", packageDisplayName: "免费包", totalCredit: 1000, usedCredit: 250, remainingCredit: 750, expireTime: "2027-01-20 23:59:59" },
+    { instanceUniqueId: "p2", status: "EXPIRED", packageName: "old", totalCredit: 500, usedCredit: 500, remainingCredit: 0, expireTime: "2026-12-01 00:00:00" },
+  ],
+}
+const asked = []
+globalThis.fetch = consoleMock([
+  [/\/onexapi\/common\/spi\/userInfo$/, 200, USER],
+  [/\/api\/v1\/user-tokens\/u-100\?tokenType=BY_CREDIT/, 200, KEYS],
+  [/\/api\/v1\/tenants\/t-7\/credit\/plan\/packages$/, 200, PACKS],
+], asked)
+const planAccount = await plan.authorize({ cookie: "Cookie: authorization=SESS; lang=zh-CN" })
+check(planAccount?.type === "success" && planAccount.key === "sk-plan-default" && planAccount.cookie === "SESS" && planAccount.userId === "u-100" && planAccount.tenantId === "t-7", "套餐登录：认出登录态，取到默认那把套餐 Key")
+check(asked.length === 2 && asked.every(([, c]) => c === "authorization=SESS"), "套餐登录：Cookie 只以 authorization=… 发给控制台")
+const { type: _won, ...kept } = planAccount
+const asStored = { type: "api", ...kept }
+const loadedPlan = await loader(async () => asStored)
+check(loadedPlan.baseURL === BASE && loadedPlan.apiKey === "sk-plan-default", "套餐登录后：loader 用的就是套餐 Key")
+const usage = await hooks.auth.usage(async () => asStored)
+check(usage.plan === "Token Plan for Agent" && usage.user === "t-7" && usage.until === "2027-01-20T23:59:59", `用量：套餐名、账号、最早到期（${usage.until}）`)
+check(usage.windows?.length === 1 && usage.windows[0].name === "免费包" && usage.windows[0].used === 25 && usage.windows[0].amount === 250 && usage.windows[0].limit === 1000 && usage.windows[0].unit === "credits" && usage.windows[0].runsOut === 750, "用量：生效中的包各成一个窗口，过期的不算")
+check((await hooks.auth.usage(async () => ({ type: "api", key: "sk-plain" }))).notRead === true, "用量：普通 Key 账号没什么可读")
+globalThis.fetch = consoleMock([[/userInfo$/, 403, null, "Forbidden"]])
+const stale = await plan.authorize({ cookie: "old" })
+check(stale?.type === "failed" && /不认这个登录态/.test(stale.error), `套餐登录：过期登录态 → 失败并说明（${stale.error}）`)
+globalThis.fetch = consoleMock([[/./, 403, null, "Forbidden"]])
+const expired = await hooks.auth.usage(async () => asStored)
+check(expired.signIn === "expired" && /已失效/.test(expired.error), "用量：控制台拒收 Cookie → 报登录失效")
+globalThis.fetch = consoleMock([[/userInfo$/, 200, USER], [/user-tokens/, 200, { list: [], total: 0 }]])
+const keyless = await plan.authorize({ cookie: "ok" })
+check(keyless?.type === "failed" && /没有可用的 Token 套餐 Key/.test(keyless.error), "套餐登录：账号没有套餐 Key → 失败并指路")
+const noCookie = await plan.authorize({ cookie: "lang=zh-CN" })
+check(noCookie?.type === "failed" && /没找到 authorization/.test(noCookie.error), "套餐登录：粘错了 Cookie → 失败并说明")
+globalThis.fetch = realFetch
+
 // ---- 联网项 -------------------------------------------------------------------
 const finish = () => {
   console.log(failed ? `SMOKE FAILED（${failed} 项）` : "SMOKE OK")

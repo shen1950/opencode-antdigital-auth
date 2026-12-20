@@ -42,8 +42,41 @@ Or from a checkout / tarball, by path. In OpenCode 1.x the package's
 
 ## Sign in
 
-One way: the platform's API key (`sk-…`). `@ai-sdk/openai-compatible` sends it as
-a Bearer token; the plugin keeps nothing and sends nothing of its own.
+Two ways.
+
+**API key** (`sk-…`). A key from the console's API Keys page, on pay-as-you-go.
+`@ai-sdk/openai-compatible` sends it as a Bearer token; the plugin keeps nothing
+and sends nothing of its own.
+
+**Token Plan for Agent, with the console's sign-in.** The plan
+([`/console/token-plan-agent`](https://maas.antdigital.com/console/token-plan-agent))
+is paid in Credits, and only a plan key (`BY_CREDIT`) spends them — from the
+same `/v1` as any key. To sign in this way, paste the console's `authorization`
+cookie:
+
+1. Sign in to <https://maas.antdigital.com/> in the browser.
+2. Developer tools → Application → Cookies → `https://maas.antdigital.com`;
+   copy the value of `authorization`.
+3. In Magpie, sign in to the provider with "Token Plan for Agent: the
+   console's sign-in" and paste it: the value, `authorization=<value>`, or the
+   whole `Cookie` header.
+
+The plugin asks the console who the cookie is (`/onexapi/common/spi/userInfo`),
+takes the account's default plan key
+(`/api/v1/user-tokens/{userId}?tokenType=BY_CREDIT`), and keeps both. The cookie
+is sent only to `maas.antdigital.com`, and only to read the plan: the account's
+usage card lists each credit pack with how much of it is used and when the rest
+runs out. When the console stops taking the cookie, the card says the sign-in
+expired; sign in again the same way.
+
+The free claim ("免费领取") and the purchase are a web flow the plugin doesn't
+automate: do those in the console.
+
+> **Status of this way.** The signed-in reads follow the console's own
+> front-end code and are tested against mocks. Against the live console only
+> the refusal path has been exercised (an unknown cookie is HTTP 403). It has
+> not yet been tried with a real account — if yours doesn't work, please open
+> an issue with what the card says.
 
 ## The model list
 

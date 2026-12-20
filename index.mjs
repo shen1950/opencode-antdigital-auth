@@ -16,6 +16,11 @@
 //
 // Sign-in is the API key itself, sent as a Bearer token by
 // @ai-sdk/openai-compatible, so the loader needs no fetch of its own.
+//
+// A second way signs in with the console's own session (the authorization
+// cookie the user pastes) and takes the account's Token Plan for Agent key
+// from it: the plan's credits are what that key spends, and the same
+// session tells how much of them is left, as the account's usage.
 
 import { MODELS } from "./models.mjs"
 
@@ -23,6 +28,12 @@ const PROVIDER = "antdigital"
 const NAME = "蚂蚁集团 数字科技·大模型服务平台"
 const BASE = "https://maas-api.antdigital.com/v1"
 const NPM = "@ai-sdk/openai-compatible"
+
+// the console, where the account and its Token Plan live: it knows the
+// account only by its session cookie
+const CONSOLE = "https://maas.antdigital.com"
+const COOKIE = "authorization"
+const PLAN_PAGE = CONSOLE + "/console/token-plan-agent"
 
 const PAGE = 100 // /v1/models' own most
 const MAX_PAGES = 20
@@ -190,6 +201,148 @@ async function liveModels(key, signal) {
   return chat
 }
 
+// ---- the console: the sign-in state and the Token Plan ----------------------
+
+// cookieOf is the authorization cookie in what the user pasted: the value
+// alone, "authorization=<value>", or a whole Cookie header. "" when there
+// is none.
+function cookieOf(said) {
+  let s = String(said ?? "").trim()
+  if (/^cookie\s*:/i.test(s)) s = s.replace(/^cookie\s*:/i, "").trim()
+  if (!s) return ""
+  const pairs = s.split(/;\s*/).map((x) => {
+    const i = x.indexOf("=")
+    return i < 0 ? [] : [x.slice(0, i).trim().toLowerCase(), x.slice(i + 1).trim()]
+  })
+  const own = pairs.find(([k]) => k === COOKIE)
+  if (own) return own[1]
+  // pairs of other cookies: not it. One string with no pair is the value
+  return pairs.some((x) => x.length) ? "" : s
+}
+
+// consoleGet asks the console's API, which knows the account only by its
+// session cookie. Its answers are { success, data, errorMessage? }, and a
+// cookie it won't have is HTTP 403.
+async function consoleGet(path, cookie, signal) {
+  const timeout = AbortSignal.timeout(ATTEMPT_MS)
+  let res
+  try {
+    res = await fetch(CONSOLE + path, {
+      headers: { Accept: "application/json", Cookie: `${COOKIE}=${cookie}` },
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      redirect: "error",
+    })
+  } catch (e) {
+    if (signal?.aborted) throw e
+    throw new Error(`没连上控制台（${e?.message ?? e}）`)
+  }
+  const text = await res.text()
+  if (res.status === 401 || res.status === 403) throw new Refused(`HTTP ${res.status}`)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  let body
+  try {
+    body = JSON.parse(text)
+  } catch {
+    throw new Error("应答不是 JSON")
+  }
+  if (body?.success === false) throw new Error(body.errorMessage || body.message || body.errorMsg || "请求失败")
+  return body && typeof body === "object" && "data" in body ? body.data : body
+}
+
+// signedInAs is who the cookie is, as the console names it: a userId and a
+// tenantId. Refused when the console won't say.
+async function signedInAs(cookie, signal) {
+  const who = await consoleGet("/onexapi/common/spi/userInfo", cookie, signal)
+  const userId = who?.userId ?? who?.uid ?? who?.id
+  if (userId === undefined || userId === null || String(userId) === "") throw new Refused("控制台没有认这个登录态")
+  return { userId: String(userId), tenantId: who?.tenantId == null ? "" : String(who.tenantId) }
+}
+
+// planKeyOf is the account's Token Plan API key among its BY_CREDIT keys:
+// one that is switched on, its default first. null when it has none.
+// A key's status is 1 on, 2 off, 3 expired, 4 spent.
+function planKeyOf(data) {
+  const said = (v, word) => v == null || String(v).toUpperCase() === word
+  const on = (k) => said(k.userEnable, "ENABLED") && said(k.systemEnable, "ENABLED") && (k.status == null || Number(k.status) === 1)
+  const yes = (v) => v === true || v === 1 || ["1", "Y", "TRUE"].includes(String(v).toUpperCase())
+  const list = (Array.isArray(data?.list) ? data.list : [])
+    .filter((k) => typeof k?.tokenValue === "string" && k.tokenValue.trim() && on(k))
+    .sort((a, b) => Number(yes(b.isDefault)) - Number(yes(a.isDefault)))
+  return list[0] ?? null
+}
+
+// planSignIn signs in with the console's own session — the authorization
+// cookie the user pastes — and takes the Token Plan's API key from the
+// account. What it gives is kept as the account: the key the SDK sends,
+// and the cookie and ids the usage reads take back.
+async function planSignIn(inputs, { signal } = {}) {
+  const cookie = cookieOf(inputs?.cookie)
+  if (!cookie) {
+    return { type: "failed", error: `没找到 ${COOKIE} 这个 Cookie：在浏览器登录 maas.antdigital.com 后，从开发者工具的 Cookies 里复制它的值` }
+  }
+  try {
+    const who = await signedInAs(cookie, signal)
+    const tenant = who.tenantId || who.userId
+    const query = "?tokenType=BY_CREDIT&pageNum=1&pageSize=50"
+    const own = planKeyOf(await consoleGet(`/api/v1/user-tokens/${encodeURIComponent(who.userId)}${query}`, cookie, signal))
+    if (!own) return { type: "failed", error: `这个账号（${tenant}）没有可用的 Token 套餐 Key：先在 ${PLAN_PAGE} 领取或购买套餐` }
+    return {
+      type: "success",
+      key: own.tokenValue.trim(),
+      cookie,
+      userId: who.userId,
+      tenantId: who.tenantId,
+      accountId: `Token 套餐 · ${String(own.tokenName ?? "").trim() || tenant}`,
+    }
+  } catch (e) {
+    if (signal?.aborted) throw e
+    if (e instanceof Refused) return { type: "failed", error: "控制台不认这个登录态：它可能已过期，请在浏览器重新登录后再复制" }
+    return { type: "failed", error: `${NAME} 的控制台没答：${e?.message ?? e}` }
+  }
+}
+
+// when is a time the console gives — ISO, or "YYYY-MM-DD HH:mm:ss" in its
+// own zone — as magpie takes one, or undefined.
+function when(v) {
+  if (v === undefined || v === null || v === "") return undefined
+  const s = typeof v === "string" ? v.trim().replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2})?)$/, "$1T$2") : v
+  const d = new Date(s)
+  return Number.isNaN(d.getTime()) ? undefined : s
+}
+
+// planUsage is the Token Plan's credit packs as magpie's usage windows: one
+// a pack, each with how much of it is used and when what is left is lost.
+// The plan has no reset: a pack runs from effectiveTime to expireTime, and
+// what is left at the end is gone.
+function planUsage(a, packs) {
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0)
+  const live = (Array.isArray(packs?.packages) ? packs.packages : [])
+    .filter((p) => p && ["ACTIVE", "PENDING"].includes(String(p.status ?? "").toUpperCase()))
+  const windows = live.map((p) => {
+    const total = num(p.totalCredit)
+    const used = num(p.usedCredit)
+    const left = num(p.remainingCredit)
+    const at = when(p.expireTime)
+    return {
+      name: String(p.packageDisplayName || p.packageName || "Token 套餐"),
+      used: total > 0 ? Math.round((used / total) * 1000) / 10 : 0,
+      amount: used,
+      limit: total,
+      unit: "credits",
+      ...(at === undefined ? {} : { runsOutAt: at }),
+      ...(left > 0 ? { runsOut: left } : {}),
+    }
+  })
+  const ends = windows.map((w) => w.runsOutAt).filter((x) => x !== undefined).sort()
+  return {
+    plan: "Token Plan for Agent",
+    user: a.tenantId || a.userId || "",
+    ...(ends.length ? { until: ends[0] } : {}),
+    windows,
+    ...(windows.length ? {} : { error: `这个账号没有生效中的 Token 套餐资源包：在 ${PLAN_PAGE} 领取或购买` }),
+  }
+}
+
 // ---- the plugin -----------------------------------------------------------
 
 export async function AntDigitalAuthPlugin() {
@@ -226,6 +379,22 @@ export async function AntDigitalAuthPlugin() {
     },
     auth: {
       provider: PROVIDER,
+      // what the plan has left, for the account's usage card. An account
+      // signed in with a plain key has none to read; one whose cookie the
+      // console refuses is said to be signed out.
+      async usage(getAuth, _provider, options = {}) {
+        const a = await getAuth()
+        if (a?.type !== "api" || !a.key) return {}
+        if (!a.cookie || !(a.tenantId || a.userId)) return { notRead: true }
+        const base = `/api/v1/tenants/${encodeURIComponent(a.tenantId || a.userId)}/credit/plan`
+        try {
+          return planUsage(a, await consoleGet(`${base}/packages`, a.cookie, options.signal))
+        } catch (e) {
+          if (options.signal?.aborted) throw e
+          if (e instanceof Refused) return { signIn: "expired", error: `${NAME} 的登录态已失效：在浏览器重新登录控制台，再用「Token 套餐」方式登录一次` }
+          return { error: `${NAME} 的套餐额度没读到（${e?.message ?? e}）` }
+        }
+      },
       async loader(getAuth) {
         const a = await getAuth()
         if (a?.type !== "api" || !a.key) return {}
@@ -243,10 +412,35 @@ export async function AntDigitalAuthPlugin() {
           },
           placeholder: "sk-…",
         },
+        {
+          type: "api",
+          label: "Token Plan for Agent: the console's sign-in",
+          labels: {
+            zh: "Token 套餐：用控制台的登录态",
+            "zh-TW": "Token 套餐：用控制台的登入狀態",
+            ja: "Token プラン：コンソールのサインインで",
+            de: "Token-Plan: mit der Anmeldung der Konsole",
+          },
+          prompts: [
+            {
+              type: "password",
+              key: "cookie",
+              message: `The console's ${COOKIE} cookie (maas.antdigital.com)`,
+              labels: {
+                zh: `控制台的 ${COOKIE} Cookie（maas.antdigital.com）`,
+                "zh-TW": `控制台的 ${COOKIE} Cookie（maas.antdigital.com）`,
+                ja: `コンソールの ${COOKIE} クッキー（maas.antdigital.com）`,
+                de: `Das ${COOKIE}-Cookie der Konsole (maas.antdigital.com)`,
+              },
+              placeholder: `${COOKIE}=…`,
+            },
+          ],
+          authorize: planSignIn,
+        },
       ],
     },
   }
 }
 
 // for tests
-export const _internal = { PROVIDER, NAME, BASE, NPM, NON_CHAT, FELL_BACK, FELL_BACK_WHY, ListError, Refused, chatCapable, liveModels, modelOf }
+export const _internal = { PROVIDER, NAME, BASE, NPM, CONSOLE, COOKIE, PLAN_PAGE, NON_CHAT, FELL_BACK, FELL_BACK_WHY, ListError, Refused, chatCapable, liveModels, modelOf, cookieOf, consoleGet, signedInAs, planKeyOf, planSignIn, planUsage, when }
