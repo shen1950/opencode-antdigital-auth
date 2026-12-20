@@ -1,0 +1,23 @@
+# The plugin's hooks, without Magpie and without a key: the offline half of
+# scripts/smoke.mjs.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node scripts/smoke.mjs
+      - run: npm pack --dry-run

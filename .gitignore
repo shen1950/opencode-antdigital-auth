@@ -1,0 +1,8 @@
+# local scratch and build output
+_scratch/
+node_modules/
+*.tgz
+*.log
+.wsbaseline.json
+.DS_Store
+Thumbs.db
