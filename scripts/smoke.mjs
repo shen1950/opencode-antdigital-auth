@@ -147,13 +147,13 @@ const PACKS = {
 }
 const SIGNED_IN = [
   [/\/onexapi\/common\/spi\/userInfo$/, 200, USER],
-  [/\/api\/v1\/user-tokens\/u-100\?tokenType=BY_CREDIT/, 200, KEYS],
+  [/\/api\/v1\/user-tokens\/t-7\?tokenType=BY_CREDIT/, 200, KEYS],
 ]
 const asked = []
 globalThis.fetch = consoleMock(SIGNED_IN, asked)
 const signedIn = await pasted.authorize({ cookie: "Cookie: authorization=SESS; lang=zh-CN" })
 check(signedIn?.type === "success" && signedIn.key === "sk-plan-default" && !("cookie" in signedIn) && signedIn.metadata?.cookie === "authorization=SESS; lang=zh-CN" && signedIn.metadata.userId === "u-100" && signedIn.metadata.tenantId === "t-7", "套餐登录：取到默认那把套餐 Key，登录态与账号在 metadata 里（宿主只留 key 与 metadata）")
-check(asked.length === 2 && asked.every(([, c]) => c === "authorization=SESS; lang=zh-CN"), "套餐登录：整条 Cookie 头发给控制台")
+check(asked.length === 3 && asked.every(([, c]) => c === "authorization=SESS; lang=zh-CN"), "套餐登录：整条 Cookie 头发给控制台（用户号、租户号两边都问了 Key 列表）")
 // 照宿主 save() 的存法
 const asStored = { type: "api", key: signedIn.key, metadata: signedIn.metadata }
 const loadedPlan = await loader(async () => asStored)
@@ -206,9 +206,17 @@ check(_internal.refused({ success: false, errorCode: 10002 }) && _internal.refus
 globalThis.fetch = consoleMock([[/userInfo$/, 403, null, "Forbidden"]])
 const stale = await pasted.authorize({ cookie: "old" })
 check(stale?.type === "failed" && /不认这个登录态/.test(stale.error), `套餐登录：过期登录态（HTTP 403）→ 失败并说明（${stale.error}）`)
-globalThis.fetch = consoleMock([[/userInfo$/, 200, USER], [/user-tokens/, 200, { list: [], total: 0 }]])
+globalThis.fetch = consoleMock([[/userInfo$/, 200, USER], [/user-tokens\/t-7/, 200, { list: [], total: 0 }]])
 const keyless = await pasted.authorize({ cookie: "ok" })
-check(keyless?.type === "failed" && /没有可用的 Token 套餐 Key/.test(keyless.error), "套餐登录：账号没有套餐 Key → 失败并指路")
+check(keyless?.type === "success" && keyless.key === "" && keyless.metadata?.planOnly === true && /BY_CREDIT/.test(keyless.metadata?.note ?? ""), "套餐登录：账号还没有套餐 Key → 也登录成功，只显示额度，并说明去哪里建 Key")
+// 有类型字段时只认 BY_CREDIT，哪怕按量那把是默认
+const mixed = [
+  { tokenId: "a", tokenValue: "sk-amount", status: 1, userEnable: "ENABLED", systemEnable: "ENABLED", isDefault: true, tokenType: "BY_AMOUNT" },
+  { tokenId: "b", tokenValue: "sk-credit", status: "1", userEnable: "ENABLE", systemEnable: "ENABLE", isDefault: false, tokenType: "BY_CREDIT" },
+]
+globalThis.fetch = consoleMock([[/userInfo$/, 200, USER], [/user-tokens\/t-7/, 200, { list: mixed }]])
+const picked = await pasted.authorize({ cookie: "ok" })
+check(picked?.type === "success" && picked.key === "sk-credit", "套餐登录：列表里两种 Key 都有时，只取 BY_CREDIT 那把（默认的按量 Key 不算）")
 const noCookie = await pasted.authorize({ cookie: "lang=zh-CN" })
 check(noCookie?.type === "failed" && /没找到 authorization/.test(noCookie.error), "套餐登录：粘错了 Cookie → 失败并说明")
 check(_internal.workDirOf() === join(scratch, "plugin"), `插件自己的目录：ANTDIGITAL_PLUGIN_DIR 指哪儿是哪儿（${_internal.workDirOf()}）`)
@@ -249,7 +257,7 @@ if (typeof WebSocket !== "function") {
   check(viaWindow?.type === "success" && viaWindow.key === "sk-plan-default" && viaWindow.metadata?.userId === "u-100" && viaWindow.metadata?.tenantId === "t-7", "浏览器登录：窗口里的 Cookie 被控制台认下 → 取到套餐 Key")
   check(/^authorization=SESS-\d+; locale=zh-CN$/.test(viaWindow.metadata?.cookie ?? ""), `浏览器登录：存下的登录态是窗口里本站的整组 Cookie（${viaWindow.metadata?.cookie}）`)
   check(typeof viaWindow.metadata?.authUntil === "string" && viaWindow.metadata.authUntil.endsWith("Z"), `浏览器登录：窗口里会话 Cookie 的到期时间记进 metadata（${viaWindow.metadata?.authUntil}）`)
-  check(windowAsked.length === 2 && windowAsked.every(([, c]) => /^authorization=SESS-\d+; locale=zh-CN$/.test(c)), "浏览器登录：登录前的那几个 Cookie 不拿去问控制台，登录后才问")
+  check(windowAsked.length === 3 && windowAsked.every(([, c]) => /^authorization=SESS-\d+; locale=zh-CN$/.test(c)), "浏览器登录：登录前的那几个 Cookie 不拿去问控制台，登录后才问")
   globalThis.fetch = realFetch
   const logA = lines(B.pathsOf(workA).launches)
   const onWindows = process.platform === "win32"

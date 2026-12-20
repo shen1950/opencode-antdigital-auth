@@ -4,6 +4,31 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the versioning
 [SemVer](https://semver.org/).
 
+## [0.2.3] - 2026-12-21
+
+### Fixed
+
+- A Token Plan sign-in no longer fails when the account has no `BY_CREDIT` key.
+  The console's packages and the plan key are two separate things: an account
+  can hold several credit packs and only pay-as-you-go (`BY_AMOUNT`) keys, and
+  the sign-in used to stop at "没有可用的 Token 套餐 Key" — hiding the packs.
+  It now signs in, reads the packs, and marks the account plan-only
+  ("仅额度") — it chats nothing, and says so.
+- The plan key lookup asks the console the way its own pages do: under the
+  user id **and** under the tenant id (the console uses both), and it takes
+  the console's variants of "switched on" (`status: "1"`, `ENABLE`) rather
+  than only `1` / `ENABLED`. A list that names key types is filtered to
+  `BY_CREDIT`; the pay-as-you-go default is no longer mistaken for a plan key.
+
+### Notes
+
+- To chat on plan credits the account needs a key of type "Token Plan for
+  Agent": console → API Key → 创建 API Key → 类型选「Token Plan for Agent」.
+  Until then the plan account shows the packs only, and chat goes through an
+  API key account as before.
+
+[0.2.3]: https://github.com/shen1950/opencode-antdigital-auth/releases/tag/v0.2.3
+
 ## [0.2.2] - 2026-12-21
 
 ### Added

@@ -42,7 +42,13 @@ const apiPaths = [
   "/v1/dashboard/billing/subscription",
   "/v1/credit/plan/packages",
   "/v1/plans",
+  "/v1/plans/current",
+  "/v1/subscription",
   "/v1/token-plan",
+  "/v1/tenant",
+  "/v1/tenants",
+  "/v1/api-keys",
+  "/v1/keys",
 ]
 
 // the console's own endpoints, in case they also take a Bearer key

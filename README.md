@@ -79,12 +79,21 @@ otherwise; `ANTDIGITAL_BROWSER=<path>` names another.
 
 Either way, the plugin asks the console who the cookie is
 (`/onexapi/common/spi/userInfo`), takes the account's default plan key
-(`/api/v1/user-tokens/{userId}?tokenType=BY_CREDIT`), and keeps both. The
-cookie is sent only to `maas.antdigital.com`, and only to read the plan: the
-account's usage card lists each credit pack with how much of it is used and
-when the rest runs out, then the pay-as-you-go balance if there is one. When
-the console stops taking the cookie, the card says the sign-in expired; sign
-in again either way.
+(`/api/v1/user-tokens/{userId}` — and under the tenant too — `?tokenType=BY_CREDIT`),
+and keeps both. The cookie is sent only to `maas.antdigital.com`, and only to
+read the plan: the account's usage card lists each credit pack with how much of
+it is used and when the rest runs out, then the pay-as-you-go balance if there
+is one. When the console stops taking the cookie, the card says the sign-in
+expired; sign in again either way.
+
+**Credit packs and the plan key are two things.** An account can hold packs and
+still have no key that spends them: the console makes keys of two types,
+`BY_AMOUNT` (pay as you go) and `BY_CREDIT` (Token Plan for Agent). If the
+account has no `BY_CREDIT` key, the sign-in still succeeds and the card shows
+the packs, marked "仅额度" (usage only) — chat goes through an API key account as
+before. To chat on the plan's credits, make the key in the console: **API Key →
+创建 API Key → 类型选「Token Plan for Agent」**, then sign in with the Token Plan
+method again.
 
 The free claim ("免费领取") and the purchase are a web flow the plugin doesn't
 automate: do those in the console.

@@ -363,32 +363,60 @@ async function signedInAs(cookie, signal) {
   }
 }
 
-// planKeyOf is the account's Token Plan API key among its BY_CREDIT keys:
-// one that is switched on, its default first. null when it has none.
-// A key's status is 1 on, 2 off, 3 expired, 4 spent.
+// planKeyOf is the account's Token Plan API key among its keys: a BY_CREDIT
+// one (the console's own name for the type) that is switched on, its default
+// first. null when it has none. The console lists a key's status as 1 on,
+// 2 off, 3 expired, 4 spent, and its switches as ENABLED / DISABLED; a field
+// it leaves out counts as fine, as some of its answers do.
 function planKeyOf(data) {
-  const said = (v, word) => v == null || String(v).toUpperCase() === word
-  const on = (k) => said(k.userEnable, "ENABLED") && said(k.systemEnable, "ENABLED") && (k.status == null || Number(k.status) === 1)
-  const yes = (v) => v === true || v === 1 || ["1", "Y", "TRUE"].includes(String(v).toUpperCase())
-  const list = (Array.isArray(data?.list) ? data.list : [])
-    .filter((k) => typeof k?.tokenValue === "string" && k.tokenValue.trim() && on(k))
+  const off = (v) => v != null && ["DISABLED", "FALSE", "0", "OFF", "N", "NO"].includes(String(v).toUpperCase())
+  const offStatus = (s) => ["2", "3", "4", "DISABLED", "EXPIRED", "EXHAUSTED", "STOPPED", "OFF"].includes(String(s ?? "").toUpperCase())
+  const kind = (k) => String(k?.tokenType ?? k?.type ?? "").toUpperCase()
+  const yes = (v) => v === true || v === 1 || ["1", "Y", "YES", "TRUE"].includes(String(v).toUpperCase())
+  const keys = (Array.isArray(data?.list) ? data.list : [])
+    .filter((k) => typeof k?.tokenValue === "string" && k.tokenValue.trim())
+    .filter((k) => !offStatus(k.status) && !off(k.userEnable) && !off(k.systemEnable))
+  // a list that names types holds both kinds: only BY_CREDIT spends the plan.
+  // One that names none is the answer to a BY_CREDIT query — all of it does.
+  const typed = keys.some((k) => kind(k))
+  const list = (typed ? keys.filter((k) => kind(k) === "BY_CREDIT") : keys)
     .sort((a, b) => Number(yes(b.isDefault)) - Number(yes(a.isDefault)))
   return list[0] ?? null
 }
 
 // planAccountFrom is the sign-in kept for an account: the plan's key, and in
 // its metadata — the one other place magpie keeps of what a sign-in gives —
-// the cookie and who it is, for reading the plan.
+// the cookie and who it is, for reading the plan. An account with no plan key
+// signs in all the same: the Cookie still reads the plan, and the account is
+// marked plan-only, so nothing pretends to chat with a key that isn't there.
 async function planAccountFrom(cookie, who, signal, extra = {}) {
   const tenant = who.tenantId || who.userId
+  // the console's own pages ask for the keys under the user (its API Key page)
+  // and under the tenant (its spaces); which one answers depends on the
+  // account, so both are asked, the user's first
   const query = "?tokenType=BY_CREDIT&pageNum=1&pageSize=50"
-  const own = planKeyOf(await consoleGet(`/api/v1/user-tokens/${encodeURIComponent(who.userId)}${query}`, cookie, signal))
-  if (!own) return { type: "failed", error: `这个账号（${tenant}）没有可用的 Token 套餐 Key：先在 ${PLAN_PAGE} 领取或购买套餐` }
-  return {
-    type: "success",
-    key: own.tokenValue.trim(),
-    metadata: { cookie, userId: who.userId, tenantId: who.tenantId, ...(who.user ? { user: who.user } : {}), ...extra },
+  let own = null
+  for (const id of [...new Set([who.userId, who.tenantId].filter(Boolean))]) {
+    try {
+      own = planKeyOf(await consoleGet(`/api/v1/user-tokens/${encodeURIComponent(id)}${query}`, cookie, signal))
+      if (own) break
+    } catch (e) {
+      if (e instanceof Refused || signal?.aborted) throw e
+      // a list that this id has none under: the other id may
+    }
   }
+  const base = { cookie, userId: who.userId, tenantId: who.tenantId, ...(who.user ? { user: who.user } : {}), ...extra }
+  return own
+    ? { type: "success", key: own.tokenValue.trim(), metadata: base }
+    : {
+        type: "success",
+        key: "",
+        metadata: {
+          ...base,
+          planOnly: true,
+          note: `账号 ${tenant} 没有 Token 套餐 Key（BY_CREDIT），这个账号只显示额度，不用于对话：控制台 → API Key → 创建 API Key，类型选「Token Plan for Agent」。`,
+        },
+      }
 }
 
 // planOf is what a Token Plan sign-in kept for an account — or null for an
@@ -405,6 +433,8 @@ function planOf(a) {
     tenantId: m.tenantId,
     user: m.user,
     authUntil: typeof m.authUntil === "string" ? m.authUntil : "",
+    planOnly: m.planOnly === true,
+    note: typeof m.note === "string" ? m.note : "",
   }
 }
 
@@ -580,7 +610,7 @@ function planUsage(a, packs, balance) {
   if (paid) windows.push(paid)
   const ends = windows.map((w) => w.runsOutAt).filter((x) => x !== undefined).sort()
   return {
-    plan: "Token Plan for Agent",
+    plan: a.planOnly ? "Token Plan for Agent · 仅额度（未找到 Token 套餐 Key）" : "Token Plan for Agent",
     user: String(a.user || a.tenantId || a.userId || ""),
     ...(ends.length ? { until: ends[0] } : {}),
     windows,
