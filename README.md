@@ -34,8 +34,12 @@ In Magpie:
 ```sh
 magpie plugin add opencode-antdigital-auth      # from npm
 magpie plugin add github:<owner>/opencode-antdigital-auth   # straight from GitHub
-magpie plugin login antdigital                  # paste the platform's sk- key
+magpie plugin login antdigital 1                # the API key: paste the platform's sk- key
+magpie plugin login antdigital 2                # the Token Plan: paste the console's cookie
 ```
+
+The number is the sign-in method's, as Magpie lists them for the provider (1 = API
+key, 2 = Token Plan); in the app's sign-in dialog you pick the method by name.
 
 Or from a checkout / tarball, by path. In OpenCode 1.x the package's
 `opencode.mjs` is the plugin; OpenCode 2.x loads `opencode2.mjs`.
