@@ -1,5 +1,9 @@
 # The plugin's hooks, without Magpie and without a key: the offline half of
 # scripts/smoke.mjs.
+#
+# The job log is readable only signed in; annotations are readable by anyone.
+# So when the run fails, its failing lines (FAIL / UNCAUGHT) are repeated as
+# annotations.
 name: ci
 on:
   push:
@@ -13,6 +17,7 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         node: [20, 22, 24]
     steps:
@@ -20,5 +25,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - run: node scripts/smoke.mjs
+      - name: smoke
+        run: |
+          set -o pipefail
+          node scripts/smoke.mjs 2>&1 | tee smoke.log
+      - name: what failed
+        if: failure()
+        run: |
+          echo "on Node ${{ matrix.node }}:"
+          if grep -q -E '^(FAIL|UNCAUGHT)' smoke.log; then
+            grep -n -E '^(FAIL|UNCAUGHT)' smoke.log | cut -c1-380 | sed 's/^/::error file=scripts\/smoke.mjs::/'
+          else
+            # no line of the test's own: the run broke before or around it
+            tail -n 30 smoke.log | cut -c1-380 | sed 's/^/::error::/'
+          fi
       - run: npm pack --dry-run

@@ -10,7 +10,9 @@ import { fileURLToPath } from "node:url"
 const KEY = process.env.KEY
 // 测试全程不许启动真浏览器：插件要找浏览器时只会找到这个运行时自己（拿到浏览器的参数它会报错退出），
 // 浏览器登录用到的目录都在缓存目录下的一个一次性文件夹里，跑完就删。
-const scratch = mkdtempSync(join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "opencode-antdigital-smoke-"))
+const cache = process.env.XDG_CACHE_HOME || join(homedir(), ".cache")
+mkdirSync(cache, { recursive: true }) // a fresh CI machine has no ~/.cache
+const scratch = mkdtempSync(join(cache, "opencode-antdigital-smoke-"))
 process.env.ANTDIGITAL_BROWSER = process.execPath
 process.env.ANTDIGITAL_PLUGIN_DIR = join(scratch, "plugin")
 process.env.FAKE_BROWSER_NOTE = join(scratch, "stand-in.jsonl")
@@ -19,6 +21,16 @@ let failed = 0
 const check = (cond, what) => {
   console.log(`${cond ? "ok  " : "FAIL"} ${what}`)
   if (!cond) failed++
+}
+// 崩了也留下一句读得到的：CI 把以 FAIL / UNCAUGHT 开头的行写成注解（不登录也看得到）
+for (const what of ["uncaughtException", "unhandledRejection"]) {
+  process.on(what, (e) => {
+    console.log(`UNCAUGHT ${what}: ${e?.stack ?? e}`)
+    try {
+      rmSync(scratch, { recursive: true, force: true })
+    } catch {}
+    process.exit(1)
+  })
 }
 
 const { AntDigitalAuthPlugin, _internal } = await import("../index.mjs")
@@ -259,8 +271,12 @@ if (typeof WebSocket !== "function") {
   const ctl = new AbortController()
   const workD = join(scratch, "d")
   let cancelled
+  const connected = () => saidBy().filter((x) => "upgrade" in x).length
+  const before = connected()
   const waiting = B.signInWithBrowser({ workDir: workD, openSession: open, signal: ctl.signal, timeoutMs: 20000, pollMs: 200, validate: async () => ({ ok: false }) }).catch((e) => e)
-  await sleep(700)
+  // 等窗口真的连上了再取消：机器慢时它 700 毫秒还没起来
+  for (let i = 0; i < 150 && connected() === before; i++) await sleep(100)
+  await sleep(300)
   ctl.abort()
   cancelled = await waiting
   check(cancelled?.cancelled === true && /取消/.test(cancelled?.message ?? "") && shut(workD), `浏览器登录：宿主取消（${cancelled?.message ?? cancelled}）窗口关掉`)

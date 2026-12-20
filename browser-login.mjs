@@ -516,7 +516,14 @@ export async function signInWithBrowser({
 } = {}) {
   if (typeof validate !== "function") throw new Error("validate callback is required")
   const deadline = Date.now() + timeoutMs
-  const session = await (openSession ?? openBrowserSession)({ workDir, browserPath, headless, signal, before })
+  let session
+  try {
+    session = await (openSession ?? openBrowserSession)({ workDir, browserPath, headless, signal, before })
+  } catch (e) {
+    // given up while the window was still being started: the same word as later
+    if (signal?.aborted) throw Object.assign(new Error("登录已取消。"), { cancelled: true })
+    throw e
+  }
   let last = ""
   let again = false
   let fails = 0
