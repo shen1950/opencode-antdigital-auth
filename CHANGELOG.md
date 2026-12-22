@@ -4,6 +4,19 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the versioning
 [SemVer](https://semver.org/).
 
+## [0.2.4] - 2026-12-23
+
+### Changed
+
+- The package now carries a Magpie display name and a bilingual summary:
+  `magpie.name` ("蚂蚁数科 MaaS") and `magpie.summary` (zh / en), and the npm
+  `description` says "蚂蚁数科 MaaS" too. Magpie's catalog shows a plugin under
+  its `magpie.name`, and its search matches that name and the description —
+  without them the plugin was listed as `github:shen1950/opencode-antdigital-auth`
+  and a search for 蚂蚁 did not find it.
+
+[0.2.4]: https://github.com/shen1950/opencode-antdigital-auth/releases/tag/v0.2.4
+
 ## [0.2.3] - 2026-12-21
 
 ### Fixed
