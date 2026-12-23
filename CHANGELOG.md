@@ -4,6 +4,28 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the versioning
 [SemVer](https://semver.org/).
 
+## [0.2.5] - 2026-12-23
+
+### Fixed
+
+- **The answer written ahead of the browser was not being read.** The empty-password
+  check reads `password_manager.os_password_last_changed` from the profile's
+  `Local State`; this computer's Chrome 159 keeps that value as a **string**
+  (`'13437934140181703'`, seen in its own profile), while 0.2.0 wrote a number
+  after the Chromium 153 source (`GetInt64`). A number is not read as a time,
+  so the browser asked the question anyway — which is what the account-lockout
+  rule is about. The value is written as a string now, and the check asserts
+  the type.
+- The window runs on **Google Chrome** first, not Edge: Chrome is the build
+  whose behaviour has been verified on this computer (159.0.8154.113), and it
+  is where those preferences are kept. Edge is the fallback.
+- A **version gate**: the package starts a browser only when its version is the
+  verified one, and says so instead of starting another build (the guard's
+  rule: another version has to be verified first). A browser named outright
+  with `ANTDIGITAL_BROWSER` is the user's own choice and is left to them.
+
+[0.2.5]: https://github.com/shen1950/opencode-antdigital-auth/releases/tag/v0.2.5
+
 ## [0.2.4] - 2026-12-23
 
 ### Changed

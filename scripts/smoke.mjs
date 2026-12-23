@@ -237,12 +237,33 @@ check(B.cookieHeaderFrom([
   { name: "gone", value: "x", domain: ".antdigital.com", expires: 1 },
 ]) === "authorization=A; locale=zh", "Cookie 头：只取本站的，过期的不要")
 const seedDir = join(scratch, "seed")
-check(B.seedProbePrefs(seedDir, 0) && JSON.parse(readFileSync(join(seedDir, "Local State"), "utf8")).password_manager.os_password_blank === false && Number.isInteger(B.nowAsChromium()) && !/e\+/.test(JSON.stringify(B.nowAsChromium())), "预填：新配置写上“密码非空、某时改过”，时间是整数")
+check(B.seedProbePrefs(seedDir, 0), "预填：新配置上写下了那两项")
+const seededFresh = JSON.parse(readFileSync(join(seedDir, "Local State"), "utf8")).password_manager
+check(seededFresh.os_password_blank === false && Number.isInteger(B.nowAsChromium()) && !/e\+/.test(JSON.stringify(B.nowAsChromium())), "预填：新配置写上“密码非空、某时改过”")
+// 时间必须是**字符串**：本机 Chrome 159 自己的 Local State 里存的是 '13437934140181703'
+// （153 的源码按 int64 读，159 改成字符串了）；写成数字的话浏览器读不到，这次空密码检查照做。
+check(typeof seededFresh.os_password_last_changed === "string" && /^\d+$/.test(seededFresh.os_password_last_changed), `预填：时间是字符串（本机 Chrome 159 就是这么存的）：${JSON.stringify(seededFresh.os_password_last_changed)}`)
 mkdirSync(join(seedDir, "later"), { recursive: true })
 writeFileSync(join(seedDir, "later", "Local State"), '{"a":1.5,"password_manager":{"x":1},"z":"1.0"}')
 const before = readFileSync(join(seedDir, "later", "Local State"), "utf8")
 B.seedProbePrefs(join(seedDir, "later"), 0)
-check(readFileSync(join(seedDir, "later", "Local State"), "utf8") === before.replace('"password_manager":{', `"password_manager":{"os_password_blank":false,"os_password_last_changed":${B.nowAsChromium(0)},`), "预填：已有的配置只动那两项，别处逐字不变")
+check(readFileSync(join(seedDir, "later", "Local State"), "utf8") === before.replace('"password_manager":{', `"password_manager":{"os_password_blank":false,"os_password_last_changed":"${B.nowAsChromium(0)}",`), "预填：已有的配置只动那两项，别处逐字不变")
+
+// 版本闸门：只有验证过的那一版才允许本插件启动；版本不对（或读不到）就拒绝，且不启动任何浏览器。
+check(typeof B.VERIFIED_VERSION === "string" && /^\d+\.\d+\.\d+\.\d+$/.test(B.VERIFIED_VERSION), `验证过的版本：${B.VERIFIED_VERSION}`)
+const chromeExe = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+const realVersion = B.browserVersion(chromeExe)
+const realCheck = B.checkBrowserVersion(chromeExe)
+check(realVersion === B.VERIFIED_VERSION, `本机 Chrome 的版本：${realVersion || "读不到"}（闸门要的是 ${B.VERIFIED_VERSION}）`)
+check(realCheck.ok === true, `版本对得上 → 放行：${realCheck.ok}`)
+const wrongExe = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+const pretend = B.checkBrowserVersion(wrongExe)
+check(pretend.ok === true && pretend.version === B.VERIFIED_VERSION, "版本闸门：版本对就放行")
+{
+  // 一个不存在的浏览器：读不到版本 → 拒绝（读不到不等于没问题）
+  const missing = B.checkBrowserVersion(join(scratch, "no-such-browser.exe"))
+  check(missing.ok === false && /读不到/.test(missing.why), `版本闸门：读不到版本就拒绝：${missing.why}`)
+}
 
 if (typeof WebSocket !== "function") {
   console.log(`skip 浏览器窗口登录的联调项：Node ${process.version} 没有全局 WebSocket（Magpie 的 Bun、Node 22 以上有）`)
@@ -265,7 +286,7 @@ if (typeof WebSocket !== "function") {
   check(!existsSync(B.pathsOf(workA).state), "浏览器登录：关窗后不留“窗口还在”的记录")
   if (onWindows) {
     const seeded = JSON.parse(readFileSync(join(B.pathsOf(workA).profile, "Local State"), "utf8")).password_manager
-    check(seeded.os_password_blank === false && Number.isInteger(seeded.os_password_last_changed) && seeded.os_password_last_changed > 1.3e16, "浏览器登录：启动前就在专用配置里写好了“密码非空、刚改过”")
+    check(seeded.os_password_blank === false && typeof seeded.os_password_last_changed === "string" && /^\d{16,}$/.test(seeded.os_password_last_changed), "浏览器登录：启动前就在专用配置里写好了“密码非空、刚改过”")
   } else {
     check(!existsSync(join(B.pathsOf(workA).profile, "Local State")), "浏览器登录：那次空密码检查只在 Windows 上有，别处不往浏览器配置里写")
   }

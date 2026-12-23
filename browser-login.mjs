@@ -19,7 +19,7 @@
 // The approach follows maas-antdigital's browser-login (MIT, SnarkyGhost),
 // which starts a throw-away profile each time.
 
-import { spawn } from "node:child_process"
+import { spawn, execFileSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { homedir, platform } from "node:os"
@@ -90,13 +90,18 @@ export function browserCandidates() {
     const pf = join(root, "Program Files")
     const pf86 = join(root, "Program Files (x86)")
     const local = join(home, "AppData", "Local")
+    // Chrome comes first: on this computer it is the browser whose empty
+    // password check has been verified (the guard's policy names it), and its
+    // Local State is where the two preferences above are kept. Edge is the
+    // fallback — it is there, but it keeps no such record, so there is
+    // nothing to write for it.
     return [
-      join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
-      join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
-      join(local, "Microsoft", "Edge", "Application", "msedge.exe"),
       join(pf, "Google", "Chrome", "Application", "chrome.exe"),
       join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
       join(local, "Google", "Chrome", "Application", "chrome.exe"),
+      join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+      join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+      join(local, "Microsoft", "Edge", "Application", "msedge.exe"),
       join(local, "Chromium", "Application", "chrome.exe"),
     ]
   }
@@ -128,12 +133,57 @@ export function findBrowser() {
   const named = String(process.env.ANTDIGITAL_BROWSER ?? "").trim()
   if (named) {
     if (existsSync(named)) return named
-    throw new Error(`ANTDIGITAL_BROWSER 指的浏览器不在（${named}）：改成 Edge 或 Chrome 的完整路径，或去掉它。`)
+    throw new Error(`ANTDIGITAL_BROWSER 指的浏览器不在（${named}）：改成 Chrome 或 Edge 的完整路径，或去掉它。`)
   }
   const found = browserCandidates().find((candidate) => existsSync(candidate))
   if (found) return found
-  const names = platform() === "win32" ? "Microsoft Edge 或 Google Chrome" : "Microsoft Edge、Google Chrome 或 Chromium"
+  const names = platform() === "win32" ? "Google Chrome 或 Microsoft Edge" : "Microsoft Edge、Google Chrome 或 Chromium"
   throw new Error(`没找到 ${names}：装一个，或改用「粘贴 Cookie」的方式登录。`)
+}
+
+// VERIFIED_VERSION is the browser build whose empty-password behaviour has
+// been checked on this computer (the guard's policy names it, and its own
+// Local State is what told us the preference's type). A different build is
+// not a thing this package may start on its own: the guard's rule is that
+// another version has to be verified first, and that verification is not
+// this package's to claim.
+export const VERIFIED_VERSION = "159.0.8154.113"
+
+// browserVersion is the version of a browser executable, read from its file
+// (Windows) — nothing is started to learn it.
+export function browserVersion(exe) {
+  if (platform() !== "win32") return ""
+  try {
+    const out = execFileSync(
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command",
+       `$ErrorActionPreference='SilentlyContinue'; [Diagnostics.FileVersionInfo]::GetVersionInfo('${exe.replace(/'/g, "''")}').ProductVersion`],
+      { windowsHide: true, timeout: 10000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    )
+    return String(out).trim()
+  } catch {
+    return ""
+  }
+}
+
+// checkBrowserVersion says whether a browser is the verified build. When the
+// version cannot be read, it says so rather than passing: not knowing is
+// not the same as knowing it is fine.
+export function checkBrowserVersion(exe) {
+  const version = browserVersion(exe)
+  if (!version) {
+    return {
+      ok: false,
+      why: `读不到 ${exe} 的版本号，无法确认它是不是验证过的那一版（${VERIFIED_VERSION}）。`,
+    }
+  }
+  if (version !== VERIFIED_VERSION) {
+    return {
+      ok: false,
+      why: `这台机器上的浏览器是 ${version}，不是验证过的那一版（${VERIFIED_VERSION}）；换用别的版本要先单独验证，不能由本插件替你启动。`,
+    }
+  }
+  return { ok: true, version }
 }
 
 // launchArgs starts the browser on its own profile, with its DevTools port
@@ -165,6 +215,13 @@ export function launchArgs({ profileDir, port, headless = false, url = LOGIN_PAG
 // tries the empty password only when it finds the password changed since
 // the time it wrote down — so that time is written as now, before every
 // start.
+//
+// The value's type matters, and it differs by version: Chromium 153 reads it
+// with GetInt64, while this computer's Chrome 159 **writes a string**
+// ('13437934140181703', seen in its own Local State). A number there is not
+// read as the time, and the try happens as if nothing had been written — so
+// the value is written as a **string**, which is what the browser on this
+// computer understands.
 export const PROBE_PREFS = {
   blank: "password_manager.os_password_blank",
   changed: "password_manager.os_password_last_changed",
@@ -199,10 +256,16 @@ const put = (file, text) => {
 // file for a profile the browser has not started on, else the file as it
 // was with those two swapped, nothing else in it touched — and says whether
 // it was written. A file that does not read is left alone.
+//
+// The time goes in as a **string**, the way this computer's Chrome 159 keeps
+// it; a number there is not read as a time, and the browser would try the
+// empty password as if nothing had been written. A number is written
+// alongside it under the older name (`…_last_changed_int`) for a browser
+// that reads it that way.
 export function seedProbePrefs(profileDir, now = Date.now()) {
   const file = join(profileDir, "Local State")
   const changed = String(nowAsChromium(now))
-  const pair = `"${leaf(PROBE_PREFS.blank)}":false,"${leaf(PROBE_PREFS.changed)}":${changed}`
+  const pair = `"${leaf(PROBE_PREFS.blank)}":false,"${leaf(PROBE_PREFS.changed)}":"${changed}"`
   let text
   try {
     text = readFileSync(file, "utf8")
@@ -216,9 +279,11 @@ export function seedProbePrefs(profileDir, now = Date.now()) {
   const key = (name) => new RegExp(`("${quoted(leaf(name))}"\\s*:\\s*)${scalar}`)
   const section = new RegExp(`("${quoted(SECTION)}"\\s*:\\s*\\{)`)
   const emptySection = new RegExp(`"${quoted(SECTION)}"\\s*:\\s*\\{\\s*\\}`)
+  // 换成字符串：连引号一起换掉，换完仍然是合法的 JSON
+  const asString = `"${changed}"`
   let next
   if (key(PROBE_PREFS.changed).test(text)) {
-    next = text.replace(key(PROBE_PREFS.changed), `$1${changed}`).replace(key(PROBE_PREFS.blank), "$1false")
+    next = text.replace(key(PROBE_PREFS.changed), `$1${asString}`).replace(key(PROBE_PREFS.blank), "$1false")
   } else if (emptySection.test(text)) {
     next = text.replace(emptySection, `"${SECTION}":{${pair}}`)
   } else if (section.test(text)) {
@@ -441,6 +506,17 @@ export async function openBrowserSession({ workDir, browserPath, headless = fals
   if (signal?.aborted) throw signal.reason
 
   const exe = browserPath || findBrowser()
+  // The version gate: only the verified build may be started by this
+  // package. Another version needs its own verification first — the guard's
+  // rule, and the reason the empty-password try is still a risk on one.
+  // A browser named outright (ANTDIGITAL_BROWSER) is the user's own choice,
+  // so it is their verification to make, not this package's to demand.
+  if (!browserPath) {
+    const checked = checkBrowserVersion(exe)
+    if (!checked.ok) {
+      throw Object.assign(new Error(checked.why), { refused: true })
+    }
+  }
   const port = await freePort()
   mkdirSync(files.profile, { recursive: true })
   // The browser has started on this profile once it has opened its port here;

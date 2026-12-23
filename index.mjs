@@ -27,7 +27,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { DEFAULT_LOGIN_TIMEOUT_MS as BROWSER_LOGIN_TIMEOUT_MS, findBrowser, maySignIn, signInWithBrowser } from "./browser-login.mjs"
+import { DEFAULT_LOGIN_TIMEOUT_MS as BROWSER_LOGIN_TIMEOUT_MS, checkBrowserVersion, findBrowser, maySignIn, signInWithBrowser } from "./browser-login.mjs"
 import { MODELS } from "./models.mjs"
 
 const PROVIDER = "antdigital"
@@ -516,7 +516,16 @@ async function browserSignIn({ workDir, signal, open } = {}) {
   try {
     const way = maySignIn(workDir)
     if (!way.ok) return { type: "failed", error: way.why }
-    findBrowser()
+    // The version gate applies to a browser this package starts itself.
+    // A stand-in that opens the window instead (a test, or another program
+    // doing the opening) is that program's business, not this one's.
+    if (!open) {
+      const exe = findBrowser()
+      const checked = checkBrowserVersion(exe)
+      if (!checked.ok) {
+        return { type: "failed", error: `${checked.why} 想继续就用「粘贴控制台的 Cookie」那种登录方式。` }
+      }
+    }
   } catch (e) {
     return { type: "failed", error: e?.message ?? String(e) }
   }
