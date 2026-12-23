@@ -167,9 +167,14 @@ export function browserVersion(exe) {
 }
 
 // checkBrowserVersion says whether a browser is the verified build. When the
-// version cannot be read, it says so rather than passing: not knowing is
-// not the same as knowing it is fine.
+// version cannot be read, it says so rather than passing: not knowing is not
+// the same as knowing it is fine.
+//
+// This is a Windows question: the empty-password check the gate is about
+// exists only in Chromium's Windows password manager. Elsewhere the browser
+// is not asked, so the gate has nothing to say.
 export function checkBrowserVersion(exe) {
+  if (platform() !== "win32") return { ok: true, version: "" }
   const version = browserVersion(exe)
   if (!version) {
     return {

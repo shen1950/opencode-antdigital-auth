@@ -250,19 +250,28 @@ B.seedProbePrefs(join(seedDir, "later"), 0)
 check(readFileSync(join(seedDir, "later", "Local State"), "utf8") === before.replace('"password_manager":{', `"password_manager":{"os_password_blank":false,"os_password_last_changed":"${B.nowAsChromium(0)}",`), "预填：已有的配置只动那两项，别处逐字不变")
 
 // 版本闸门：只有验证过的那一版才允许本插件启动；版本不对（或读不到）就拒绝，且不启动任何浏览器。
+// 这是 Windows 的事——那次空密码检查只在 Windows 的密码管理器里；别的平台上闸门不拦。
 check(typeof B.VERIFIED_VERSION === "string" && /^\d+\.\d+\.\d+\.\d+$/.test(B.VERIFIED_VERSION), `验证过的版本：${B.VERIFIED_VERSION}`)
-const chromeExe = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
-const realVersion = B.browserVersion(chromeExe)
-const realCheck = B.checkBrowserVersion(chromeExe)
-check(realVersion === B.VERIFIED_VERSION, `本机 Chrome 的版本：${realVersion || "读不到"}（闸门要的是 ${B.VERIFIED_VERSION}）`)
-check(realCheck.ok === true, `版本对得上 → 放行：${realCheck.ok}`)
-const wrongExe = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
-const pretend = B.checkBrowserVersion(wrongExe)
-check(pretend.ok === true && pretend.version === B.VERIFIED_VERSION, "版本闸门：版本对就放行")
+if (process.platform === "win32") {
+  const chromeExe = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+  const realVersion = B.browserVersion(chromeExe)
+  const realCheck = B.checkBrowserVersion(chromeExe)
+  check(realVersion === B.VERIFIED_VERSION, `本机 Chrome 的版本：${realVersion || "读不到"}（闸门要的是 ${B.VERIFIED_VERSION}）`)
+  check(realCheck.ok === true, `版本对得上 → 放行：${realCheck.ok}`)
+  check(B.checkBrowserVersion(chromeExe).version === B.VERIFIED_VERSION, "版本闸门：版本对就放行")
+} else {
+  const anyExe = "/usr/bin/google-chrome"
+  const other = B.checkBrowserVersion(anyExe)
+  check(other.ok === true, `版本闸门：非 Windows 不拦（那次检查只存在于 Windows）：${other.why || "放行"}`)
+}
 {
-  // 一个不存在的浏览器：读不到版本 → 拒绝（读不到不等于没问题）
+  // 闸门是 Windows 的事：那次空密码检查只在 Windows 的密码管理器里，其它平台没有可拦的
   const missing = B.checkBrowserVersion(join(scratch, "no-such-browser.exe"))
-  check(missing.ok === false && /读不到/.test(missing.why), `版本闸门：读不到版本就拒绝：${missing.why}`)
+  if (process.platform === "win32") {
+    check(missing.ok === false && /读不到/.test(missing.why), `版本闸门：读不到版本就拒绝：${missing.why}`)
+  } else {
+    check(missing.ok === true, `版本闸门：非 Windows 不拦（那次检查只存在于 Windows）：${missing.why}`)
+  }
 }
 
 if (typeof WebSocket !== "function") {
