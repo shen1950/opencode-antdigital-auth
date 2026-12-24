@@ -4,6 +4,28 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the versioning
 [SemVer](https://semver.org/).
 
+## [0.2.7] - 2026-12-24
+
+### Fixed
+
+- **A real account with two Token Plan keys was read as having none.** The console
+  returns the key list under `data.items` (`{items, total}`), as its own key page
+  reads it; the plugin read only `data.list`, saw an empty list, and signed the
+  account in as "only额度" with no key. It reads `items` now (`list` still works),
+  and the smoke test pins both shapes.
+- An account already signed in that way needs one more sign-in with the Token Plan
+  method; it then carries the key, and can chat as well as show the plan.
+
+## [0.2.6] - 2026-12-24
+
+### Fixed
+
+- The version gate is a Windows question: the empty-password check it guards
+  exists only in Chromium's Windows password manager. On Linux the gate refused
+  every sign-in because a version cannot be read there; CI failed on all three
+  Node versions for exactly that. `checkBrowserVersion` answers "fine" off
+  Windows now, and the tests are written per platform.
+
 ## [0.2.5] - 2026-12-23
 
 ### Fixed
