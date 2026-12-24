@@ -658,7 +658,9 @@ export async function AntDigitalAuthPlugin() {
       // can't be asked, that list, saying so
       async models(provider, { auth, signal } = {}) {
         const key = planOf(auth)?.key || (auth?.type === "api" && typeof auth.key === "string" ? auth.key : "")
-        if (!key) return provider.models
+        // 目录页不带账号（auth undefined）时给静态兜底表；已登录但无 Key 的
+        // 纯额度账号（早期 planOnly 记录，key 为空）不暴露对话模型——选了也调不通。
+        if (!key) return auth ? {} : provider.models
         let live
         try {
           live = await liveModels(key, signal)
@@ -695,7 +697,22 @@ export async function AntDigitalAuthPlugin() {
         try {
           const packs = await consoleGet(`${base}/credit/plan/packages`, session, options.signal)
           const balance = await consoleGet(`${base}/balance`, session, options.signal).catch(optional)
-          return planUsage(p, packs, balance)
+          let planOnly = p.planOnly
+          if (planOnly) {
+            // 自愈旧记录：0.2.3–0.2.6 只读 data.list 误标 planOnly 的账号，重登前
+            // metadata 里一直留着旧标记；额度刷新时顺手核一次真 Key 列表，找得到
+            // 套餐 Key 就不再挂「未找到 Token 套餐 Key」的标签（不改账号存储）。
+            const query = "?tokenType=BY_CREDIT&pageNum=1&pageSize=50"
+            for (const id of [...new Set([p.userId, p.tenantId].filter(Boolean))]) {
+              try {
+                const found = planKeyOf(await consoleGet(`/api/v1/user-tokens/${encodeURIComponent(id)}${query}`, session, options.signal))
+                if (found) { planOnly = false; break }
+              } catch (e) {
+                if (e instanceof Refused || options.signal?.aborted) throw e
+              }
+            }
+          }
+          return planUsage({ ...p, planOnly }, packs, balance)
         } catch (e) {
           if (options.signal?.aborted) throw e
           if (e instanceof Refused) {

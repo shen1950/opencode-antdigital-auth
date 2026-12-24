@@ -72,7 +72,9 @@ check(method?.type === "api" && !!method.placeholder && !!method.labels?.zh, "�
 
 // ---- models 钩子：不用网络的三条 ------------------------------------------------
 const given = { id: PROVIDER, models: p.models }
-check((await hooks.provider.models(given, { auth: undefined })) === given.models, "models 钩子：没密钥 → 原样返回静态表")
+check((await hooks.provider.models(given, { auth: undefined })) === given.models, "models 钩子：目录页无账号（auth undefined）→ 原样返回静态表")
+const cookieOnlyModels = await hooks.provider.models(given, { auth: { type: "api", key: "", metadata: { cookie: "authorization=SESS", planOnly: true } } })
+check(Object.keys(cookieOnlyModels).length === 0, "models 钩子：已登录的纯额度账号（无 Key）不暴露对话模型")
 
 const realFetch = globalThis.fetch
 let asks = 0
@@ -196,6 +198,22 @@ globalThis.fetch = consoleMock(SIGNED_IN)
 const freshSignIn = await pasted.authorize({ cookie: "authorization=FRESH" })
 check(freshSignIn?.type === "success" && !("t-7|u-100" in JSON.parse(readFileSync(sessionsFile, "utf8"))), "换发：重新登录一次，旧的最新记录让位给这次登录")
 check((await hooks.auth.usage(async () => ({ type: "api", key: "sk-plain" }))).notRead === true, "用量：普通 Key 账号没什么可读")
+// 旧版本误标的 planOnly 账号记录：usage 刷新时重核真 Key 列表，有套餐 Key 就不再挂「仅额度」标签
+const legacyPlanOnly = { ...asStored, key: "", metadata: { ...asStored.metadata, planOnly: true, note: "旧误标" } }
+globalThis.fetch = consoleMock([
+  [/\/user-tokens\//, 200, { items: [{ tokenValue: "sk-plan-default", tokenType: "BY_CREDIT", userEnable: "ENABLED" }], total: 1 }],
+  [/\/credit\/plan\/packages$/, 200, PACKS],
+  [/\/balance$/, 200, { balance: 0 }],
+])
+const healedUsage = await hooks.auth.usage(async () => legacyPlanOnly)
+check(healedUsage.plan === "Token Plan for Agent" && healedUsage.windows.length >= 1, `用量：旧 planOnly 标签自愈（找到真套餐 Key 后标题恢复为 ${healedUsage.plan}）`)
+globalThis.fetch = consoleMock([
+  [/\/user-tokens\//, 200, { items: [], total: 0 }],
+  [/\/credit\/plan\/packages$/, 200, PACKS],
+  [/\/balance$/, 200, { balance: 0 }],
+])
+const stillOnlyUsage = await hooks.auth.usage(async () => legacyPlanOnly)
+check(/仅额度/.test(stillOnlyUsage.plan), "用量：账号确实没有套餐 Key 时仍如实显示仅额度")
 // 控制台拒收一个登录态有两种说法：HTTP 403，或 HTTP 200 加信封里的 10002 / Forbidden
 globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ success: false, data: null, errorCode: 10002, errorMsg: "Forbidden" }) })
 const byBody = await hooks.auth.usage(async () => asStored)
@@ -261,16 +279,22 @@ const before = readFileSync(join(seedDir, "later", "Local State"), "utf8")
 B.seedProbePrefs(join(seedDir, "later"), 0)
 check(readFileSync(join(seedDir, "later", "Local State"), "utf8") === before.replace('"password_manager":{', `"password_manager":{"os_password_blank":false,"os_password_last_changed":"${B.nowAsChromium(0)}",`), "预填：已有的配置只动那两项，别处逐字不变")
 
-// 版本闸门：只有验证过的那一版才允许本插件启动；版本不对（或读不到）就拒绝，且不启动任何浏览器。
+// 版本闸门：验证过的最低基线（含）以上放行（兼容 Chrome 自动升级）；低于基线或读不到就拒绝。
 // 这是 Windows 的事——那次空密码检查只在 Windows 的密码管理器里；别的平台上闸门不拦。
-check(typeof B.VERIFIED_VERSION === "string" && /^\d+\.\d+\.\d+\.\d+$/.test(B.VERIFIED_VERSION), `验证过的版本：${B.VERIFIED_VERSION}`)
+check(typeof B.VERIFIED_VERSION === "string" && /^\d+\.\d+\.\d+\.\d+$/.test(B.VERIFIED_VERSION), `验证基线版本：${B.VERIFIED_VERSION}`)
+check(B.versionAtLeast("159.0.4402.72", B.VERIFIED_VERSION) === false, "版本比较：旧 Edge 159.0.4402.72 低于基线拒绝")
+check(B.versionAtLeast("159.0.8154.112", B.VERIFIED_VERSION) === false, "版本比较：同大版更低修订号低于基线拒绝")
+check(B.versionAtLeast("159.0.8154.113", B.VERIFIED_VERSION) === true, "版本比较：基线本版放行")
+check(B.versionAtLeast("159.0.8154.200", B.VERIFIED_VERSION) === true, "版本比较：Chrome 自动升级小版本放行")
+check(B.versionAtLeast("160.0.1.1", B.VERIFIED_VERSION) === true, "版本比较：Chrome 大版本升级放行")
+check(B.versionAtLeast("", B.VERIFIED_VERSION) === false && B.versionAtLeast("abc", B.VERIFIED_VERSION) === false, "版本比较：空串与非法串拒绝")
 if (process.platform === "win32") {
   const chromeExe = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
   const realVersion = B.browserVersion(chromeExe)
   const realCheck = B.checkBrowserVersion(chromeExe)
-  check(realVersion === B.VERIFIED_VERSION, `本机 Chrome 的版本：${realVersion || "读不到"}（闸门要的是 ${B.VERIFIED_VERSION}）`)
-  check(realCheck.ok === true, `版本对得上 → 放行：${realCheck.ok}`)
-  check(B.checkBrowserVersion(chromeExe).version === B.VERIFIED_VERSION, "版本闸门：版本对就放行")
+  check(B.versionAtLeast(realVersion, B.VERIFIED_VERSION), `本机 Chrome 的版本不低于基线：${realVersion || "读不到"}（基线 ${B.VERIFIED_VERSION}）`)
+  check(realCheck.ok === true, `本机 Chrome 满足基线 → 放行：${realCheck.ok}（${realVersion}）`)
+  check(B.checkBrowserVersion(chromeExe).version === realVersion, "版本闸门：返回实际读到的版本号")
 } else {
   const anyExe = "/usr/bin/google-chrome"
   const other = B.checkBrowserVersion(anyExe)

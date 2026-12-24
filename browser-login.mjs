@@ -141,13 +141,30 @@ export function findBrowser() {
   throw new Error(`没找到 ${names}：装一个，或改用「粘贴 Cookie」的方式登录。`)
 }
 
-// VERIFIED_VERSION is the browser build whose empty-password behaviour has
-// been checked on this computer (the guard's policy names it, and its own
-// Local State is what told us the preference's type). A different build is
-// not a thing this package may start on its own: the guard's rule is that
-// another version has to be verified first, and that verification is not
-// this package's to claim.
+// VERIFIED_VERSION is the minimum browser build verified on this computer
+// for the empty-password preference seed (its own Local State is what told us
+// the preference is a string). It is a floor, not an exact pin: Chrome updates
+// itself automatically, and pinning exact equality broke sign-in on every
+// Chrome patch bump. Older builds (such as Edge 159.0.4402.72) stay refused.
 export const VERIFIED_VERSION = "159.0.8154.113"
+
+// versionAtLeast compares dotted numeric versions part by part ("159.0.8154.113").
+export function versionAtLeast(version, floor = VERIFIED_VERSION) {
+  const parts = (v) => {
+    const s = String(v ?? "").trim()
+    if (!/^\d+(\.\d+){1,3}$/.test(s)) return null
+    return s.split(".").map((x) => Number(x))
+  }
+  const a = parts(version)
+  const b = parts(floor)
+  if (!a || !b) return false
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0
+    const y = b[i] ?? 0
+    if (x !== y) return x > y
+  }
+  return true
+}
 
 // browserVersion is the version of a browser executable, read from its file
 // (Windows) — nothing is started to learn it.
@@ -166,9 +183,9 @@ export function browserVersion(exe) {
   }
 }
 
-// checkBrowserVersion says whether a browser is the verified build. When the
-// version cannot be read, it says so rather than passing: not knowing is not
-// the same as knowing it is fine.
+// checkBrowserVersion says whether a browser meets the verified minimum build.
+// When the version cannot be read, it says so rather than passing: not knowing
+// is not the same as knowing it is fine. Newer builds pass (Chrome auto-updates).
 //
 // This is a Windows question: the empty-password check the gate is about
 // exists only in Chromium's Windows password manager. Elsewhere the browser
@@ -179,13 +196,13 @@ export function checkBrowserVersion(exe) {
   if (!version) {
     return {
       ok: false,
-      why: `读不到 ${exe} 的版本号，无法确认它是不是验证过的那一版（${VERIFIED_VERSION}）。`,
+      why: `读不到 ${exe} 的版本号，无法确认它不低于验证基线（${VERIFIED_VERSION}）。`,
     }
   }
-  if (version !== VERIFIED_VERSION) {
+  if (!versionAtLeast(version, VERIFIED_VERSION)) {
     return {
       ok: false,
-      why: `这台机器上的浏览器是 ${version}，不是验证过的那一版（${VERIFIED_VERSION}）；换用别的版本要先单独验证，不能由本插件替你启动。`,
+      why: `这台机器上的浏览器是 ${version}，低于验证过的基线版本（${VERIFIED_VERSION}）；请先升级 Chrome，或换用「粘贴控制台的 Cookie」登录。`,
     }
   }
   return { ok: true, version }

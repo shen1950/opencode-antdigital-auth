@@ -4,6 +4,23 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the versioning
 [SemVer](https://semver.org/).
 
+## [0.2.8] - 2026-12-24
+
+### Fixed
+
+- **The browser version gate no longer bricks window sign-in on Chrome auto-update.**
+  It pinned exact equality with `159.0.8154.113`; it now accepts that verified build
+  and anything newer (comparing numeric version parts), while still refusing older
+  builds such as `159.0.4402.72` on Windows.
+- **A cookie-only (`planOnly`) account no longer advertises 43 chat models with no
+  key to call them.** The `models` hook returns `{}` for a signed-in account whose
+  key is empty; the anonymous catalog listing (`auth` undefined) still gets the
+  static table.
+- **Stale "仅额度（未找到 Token 套餐 Key）" labels self-heal without re-login.**
+  When an old `planOnly` account refreshes its usage, the plugin checks the real
+  `data.items` key list once and drops the stale label if a Token Plan key is there.
+  Re-login is no longer required for accounts affected by 0.2.3–0.2.6.
+
 ## [0.2.7] - 2026-12-24
 
 ### Fixed
