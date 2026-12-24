@@ -368,12 +368,23 @@ async function signedInAs(cookie, signal) {
 // first. null when it has none. The console lists a key's status as 1 on,
 // 2 off, 3 expired, 4 spent, and its switches as ENABLED / DISABLED; a field
 // it leaves out counts as fine, as some of its answers do.
+//
+// The list comes back under `data.items` (`{items, total}`), which is what the
+// console's own key page reads; reading only `data.list` made a real account
+// with two BY_CREDIT keys look like it had none (2026-12-24, an actual one).
+function keysOf(data) {
+  if (Array.isArray(data)) return data
+  for (const name of ["list", "items", "records", "data"]) {
+    if (Array.isArray(data?.[name])) return data[name]
+  }
+  return []
+}
 function planKeyOf(data) {
   const off = (v) => v != null && ["DISABLED", "FALSE", "0", "OFF", "N", "NO"].includes(String(v).toUpperCase())
   const offStatus = (s) => ["2", "3", "4", "DISABLED", "EXPIRED", "EXHAUSTED", "STOPPED", "OFF"].includes(String(s ?? "").toUpperCase())
   const kind = (k) => String(k?.tokenType ?? k?.type ?? "").toUpperCase()
   const yes = (v) => v === true || v === 1 || ["1", "Y", "YES", "TRUE"].includes(String(v).toUpperCase())
-  const keys = (Array.isArray(data?.list) ? data.list : [])
+  const keys = keysOf(data)
     .filter((k) => typeof k?.tokenValue === "string" && k.tokenValue.trim())
     .filter((k) => !offStatus(k.status) && !off(k.userEnable) && !off(k.systemEnable))
   // a list that names types holds both kinds: only BY_CREDIT spends the plan.

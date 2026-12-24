@@ -209,6 +209,18 @@ check(stale?.type === "failed" && /不认这个登录态/.test(stale.error), `�
 globalThis.fetch = consoleMock([[/userInfo$/, 200, USER], [/user-tokens\/t-7/, 200, { list: [], total: 0 }]])
 const keyless = await pasted.authorize({ cookie: "ok" })
 check(keyless?.type === "success" && keyless.key === "" && keyless.metadata?.planOnly === true && /BY_CREDIT/.test(keyless.metadata?.note ?? ""), "套餐登录：账号还没有套餐 Key → 也登录成功，只显示额度，并说明去哪里建 Key")
+// 控制台真实返回的列表在 data.items（{items,total}），不是 data.list：只读 list 会把
+// 一个真有两把 BY_CREDIT 的账号看成“没有套餐 Key”（2026-12-24 实际踩到）。
+const itemsShape = {
+  items: [
+    { tokenId: "78174", tokenName: "Magpie", tokenValue: "sk-j-magpie", status: 1, userEnable: "ENABLED", systemEnable: "ENABLED", isDefault: 0, tokenType: "BY_CREDIT" },
+    { tokenId: "77859", tokenName: "Agent Credit Default", tokenValue: "sk-J-default", status: 1, userEnable: "ENABLED", systemEnable: "ENABLED", isDefault: 1, tokenType: "BY_CREDIT" },
+  ],
+  total: 2,
+}
+check(_internal.planKeyOf(itemsShape)?.tokenValue === "sk-J-default", "Key 列表：认 data.items（控制台真实形态），默认那把优先")
+check(_internal.planKeyOf({ list: itemsShape.items })?.tokenValue === "sk-J-default", "Key 列表：data.list 的老形态也照认")
+check(_internal.planKeyOf({ items: [], total: 0 }) === null, "Key 列表：真的空 → null")
 // 有类型字段时只认 BY_CREDIT，哪怕按量那把是默认
 const mixed = [
   { tokenId: "a", tokenValue: "sk-amount", status: 1, userEnable: "ENABLED", systemEnable: "ENABLED", isDefault: true, tokenType: "BY_AMOUNT" },
